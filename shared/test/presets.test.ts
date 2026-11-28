@@ -7,9 +7,12 @@ import {
   LONG_INSTRUCTION,
   newNonce,
   nonceLine,
+  PRESET_IDS,
   presetPrompt,
+  suggestedMaxTokens,
   withNonce,
 } from '../src/presets';
+import { ISLAND_LARGE_PROMPT, ISLAND_MEDIUM_PROMPT } from '../src/islandPrompts';
 import { roundFlags } from '../src/stats';
 import { makeRun, makeStatus } from './make';
 
@@ -78,6 +81,22 @@ describe('request bodies', () => {
 describe('presets', () => {
   const source = Array.from({ length: 50 }, (_, i) => `Sentence ${i} has four words.`).join(' ');
 
+  it('suggest a Max tokens that suits each prompt', () => {
+    for (const id of PRESET_IDS) {
+      // Thinking counts against the limit, so it never gets less room.
+      expect(suggestedMaxTokens(id, true)).toBeGreaterThanOrEqual(suggestedMaxTokens(id, false));
+    }
+    // A whole page of code needs far more than a one-sentence answer.
+    expect(suggestedMaxTokens('island-day-night', false)).toBe(16000);
+    expect(suggestedMaxTokens('island-large', true)).toBe(24000);
+    expect(suggestedMaxTokens('short', false)).toBe(256);
+    // The long prompts fill their context: 512 and 2,048 tokens are what is left.
+    expect(suggestedMaxTokens('long-8k', true)).toBe(512);
+    expect(suggestedMaxTokens('long-32k', true)).toBe(2048);
+    // Fixed length writes every token it is given, and must stay under the essay's length.
+    expect(suggestedMaxTokens('fixed-length', true)).toBeLessThanOrEqual(2000);
+  });
+
   it('cut long texts after a whole sentence and add the instruction', () => {
     expect(firstWords('One two three. Four five six. Seven.', 4)).toBe(
       'One two three. Four five six.',
@@ -86,6 +105,23 @@ describe('presets', () => {
     expect(prompt.endsWith(`\n\n${LONG_INSTRUCTION}`)).toBe(true);
     expect(presetPrompt('fixed-length', source, '')).toBe(FIXED_LENGTH_PROMPT);
     expect(presetPrompt('custom', source, 'Mine')).toBe('Mine');
+  });
+
+  it('ask for the same island at a medium and a large length', () => {
+    const medium = presetPrompt('island-medium', source, '');
+    const large = presetPrompt('island-large', source, '');
+    expect(medium).toBe(ISLAND_MEDIUM_PROMPT);
+    expect(large).toBe(ISLAND_LARGE_PROMPT);
+    const words = (text: string) => text.split(/\s+/).length;
+    expect(words(medium)).toBeGreaterThan(800);
+    expect(words(large)).toBeGreaterThan(3 * words(medium));
+    for (const prompt of [medium, large]) {
+      expect(prompt.startsWith('Create a single self-contained HTML file')).toBe(true);
+      expect(prompt).toContain('Three.js 0.160.0');
+      expect(prompt).not.toMatch(/\$\{|TODO:/);
+    }
+    expect(medium.endsWith('Output only the complete HTML in one code block.')).toBe(true);
+    expect(large.endsWith('with no explanation before or after it.')).toBe(true);
   });
 });
 
@@ -166,6 +202,33 @@ describe('pre-flight', () => {
       'warning:gpu-memory',
     ]);
     expect(issues[0]?.text).toBe('The machines run different quants: a has Q4_K_M, b has Q8_0.');
+  });
+
+  it('warns when the machines draft a different number of tokens or read prompts in other batches', () => {
+    const drafting = { speculativeType: 'mtp', specDrafterKind: 'mtp' };
+    const issues = preflightIssues(
+      [
+        machine({ id: 'a', status: makeStatus({ ...drafting, specDraftMax: 2 }) }),
+        machine({
+          id: 'b',
+          status: makeStatus({ ...drafting, specDraftMax: 4, batchSize: 4096 }),
+        }),
+      ],
+      config(),
+    );
+    expect(codes(issues)).toEqual(['warning:speculative', 'warning:batch', 'warning:speculative']);
+    expect(issues[0]?.text).toBe(
+      'The machines run different speculative decoding: a has mtp · mtp · 2 draft tokens a step, b has mtp · mtp · 4 draft tokens a step.',
+    );
+    expect(issues[1]?.text).toBe(
+      'The machines run different prompt batch sizes: a has the default batch sizes, b has batch 4,096, micro-batch default.',
+    );
+    // A status from before these fields, or from an Unsloth that does not report them, is not a difference.
+    const old = preflightIssues(
+      [machine({ id: 'a' }), machine({ id: 'b', status: makeStatus({ batchSize: null }) })],
+      config(),
+    );
+    expect(codes(old)).toEqual([]);
   });
 
   it('says so when a machine could not count the prompt', () => {

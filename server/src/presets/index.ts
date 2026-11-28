@@ -11,14 +11,14 @@ export interface PresetView {
   label: string;
   description: string;
   words: number;
-  /** The prompt itself, or for the long presets its start and end. */
+  /** The prompt itself, or for the On Liberty presets its start and end. */
   preview: string;
 }
 
 export function presetViews(): PresetView[] {
   return PRESETS.filter((preset) => preset.id !== 'custom').map((preset) => {
     const prompt = resolvePrompt({ preset: preset.id, prompt: '' });
-    const long = prompt.length > 1200;
+    const long = preset.id === 'long-8k' || preset.id === 'long-32k';
     return {
       id: preset.id,
       label: preset.label,

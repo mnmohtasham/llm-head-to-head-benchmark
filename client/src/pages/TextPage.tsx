@@ -1,8 +1,10 @@
 import {
   CLOUD_INFO,
+  DEFAULT_PLAN,
   DEFAULT_SAMPLING,
   MAX_CONCURRENCY,
   PRESETS,
+  suggestedMaxTokens,
   serverName,
   sessionRequestSchema,
   textConfigSchema,
@@ -28,6 +30,7 @@ import {
 } from 'react';
 import { api, messageOf, type PresetView } from '../api';
 import { BlindVote } from '../components/BlindVote';
+import { CodeCheck } from '../components/CodeCheck';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { LogPanel, type LogEntry, type NewLogEntry } from '../components/LogPanel';
 import {
@@ -51,12 +54,28 @@ import { TelemetrySwitch } from '../components/TelemetryChips';
 import { TopBar } from '../components/TopBar';
 import { fieldNumber, formProblem } from '../fields';
 import { formatMsValue, formatRate } from '../format';
+import {
+  forgetText,
+  maxTokensKey,
+  readTextMemory,
+  rememberText,
+  type SamplingText,
+} from '../textMemory';
 import { usePreflight } from '../usePreflight';
 import { useRace } from '../useRace';
 import { useTelemetry } from '../useTelemetry';
 
 const DEFAULT_PROMPT =
   'Explain in about 150 words why memory bandwidth limits how fast a local language model writes text.';
+const DEFAULT_CONCURRENCY = '4';
+const DEFAULT_SAMPLING_TEXT: SamplingText = {
+  temperature: String(DEFAULT_SAMPLING.temperature),
+  topP: String(DEFAULT_SAMPLING.topP),
+  topK: String(DEFAULT_SAMPLING.topK),
+  minP: String(DEFAULT_SAMPLING.minP),
+  repetitionPenalty: String(DEFAULT_SAMPLING.repetitionPenalty),
+  seed: String(DEFAULT_SAMPLING.seed),
+};
 
 /** The number fields by their path in the config. */
 const TEXT_LABELS: Readonly<Record<string, string>> = {
@@ -87,20 +106,23 @@ function describeRun(run: RunView): string {
 }
 
 export function TextPage({ machines, loadError, log, addLog }: Props) {
+  // The settings of the last race, or of the form as it was left: they carry over to the next.
+  const [remembered] = useState(readTextMemory);
   const [statuses, setStatuses] = useState<Record<string, MachineStatusView>>({});
   const [selected, setSelected] = useState<string[] | null>(null);
-  const [prompt, setPrompt] = useState(DEFAULT_PROMPT);
-  const [maxTokens, setMaxTokens] = useState('2048');
-  const [thinking, setThinking] = useState(true);
+  const [prompt, setPrompt] = useState(remembered.prompt ?? DEFAULT_PROMPT);
+  /** Only what the user typed: every other prompt shows its own default. */
+  const [ownTokens, setOwnTokens] = useState<Record<string, string>>(remembered.maxTokensBy ?? {});
+  const [thinking, setThinking] = useState(remembered.thinking ?? true);
   /** null until the user picks: then low where every model offers it. */
-  const [effort, setEffort] = useState<string | null>(null);
-  const plan = usePlan();
+  const [effort, setEffort] = useState<string | null>(remembered.effort ?? null);
+  const plan = usePlan(remembered.plan);
   const [hosts, setHosts] = useState<Record<string, string>>({});
-  const [preset, setPreset] = useState<PresetId>('custom');
+  const [preset, setPreset] = useState<PresetId>(remembered.preset ?? 'custom');
   const [presetViews, setPresetViews] = useState<PresetView[]>([]);
-  const [prefill, setPrefill] = useState<PrefillMode>('cold');
-  const [mode, setMode] = useState<TextMode>('latency');
-  const [concurrency, setConcurrency] = useState('4');
+  const [prefill, setPrefill] = useState<PrefillMode>(remembered.prefill ?? 'cold');
+  const [mode, setMode] = useState<TextMode>(remembered.mode ?? 'latency');
+  const [concurrency, setConcurrency] = useState(remembered.concurrency ?? DEFAULT_CONCURRENCY);
   /** Machines whose model is loading again with more slots, from pre-flight's shortcut. */
   const [reloading, setReloading] = useState<Record<string, string>>({});
   /** False once the tab is left, which ends a reload's polling. */
@@ -111,21 +133,79 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
       mounted.current = false;
     };
   }, []);
-  const [sampling, setSampling] = useState(() => ({
-    temperature: String(DEFAULT_SAMPLING.temperature),
-    topP: String(DEFAULT_SAMPLING.topP),
-    topK: String(DEFAULT_SAMPLING.topK),
-    minP: String(DEFAULT_SAMPLING.minP),
-    repetitionPenalty: String(DEFAULT_SAMPLING.repetitionPenalty),
-    seed: String(DEFAULT_SAMPLING.seed),
+  const [sampling, setSampling] = useState<SamplingText>(() => ({
+    ...DEFAULT_SAMPLING_TEXT,
+    ...remembered.sampling,
   }));
   const fillPlan = plan.fill;
+
+  // Every change is kept, so the next race and the next visit start from these settings. Until
+  // the machines are picked, the remembered ones stay.
+  const machineMemory = (selected ?? remembered.machineIds ?? []).join(',');
+  useEffect(() => {
+    rememberText({
+      machineIds: machineMemory.split(',').filter(Boolean),
+      preset,
+      prompt,
+      maxTokensBy: ownTokens,
+      thinking,
+      effort,
+      prefill,
+      mode,
+      concurrency,
+      sampling,
+      plan: {
+        rounds: plan.rounds,
+        warmup: plan.warmup,
+        settleSeconds: plan.settleSeconds,
+        sequencing: plan.sequencing,
+        statistic: plan.statistic,
+      },
+    });
+  }, [
+    machineMemory,
+    preset,
+    prompt,
+    ownTokens,
+    thinking,
+    effort,
+    prefill,
+    mode,
+    concurrency,
+    sampling,
+    plan.rounds,
+    plan.warmup,
+    plan.settleSeconds,
+    plan.sequencing,
+    plan.statistic,
+  ]);
+
+  /** Back to the settings a first visit starts with; the machines stay picked. */
+  const resetForm = () => {
+    setPreset('custom');
+    setPrompt(DEFAULT_PROMPT);
+    setOwnTokens({});
+    setThinking(true);
+    setEffort(null);
+    setPrefill('cold');
+    setMode('latency');
+    setConcurrency(DEFAULT_CONCURRENCY);
+    setSampling(DEFAULT_SAMPLING_TEXT);
+    fillPlan(DEFAULT_PLAN);
+    forgetText();
+  };
 
   const fillForm = useCallback(
     (view: SessionView) => {
       if (view.workload !== 'text') return;
       if (view.config.preset === 'custom') setPrompt(view.config.prompt);
-      setMaxTokens(String(view.config.maxTokens));
+      // The race's own value, whichever way thinking ends up for the models loaded now.
+      const tokens = String(view.config.maxTokens);
+      setOwnTokens((own) => ({
+        ...own,
+        [maxTokensKey(view.config.preset, false)]: tokens,
+        [maxTokensKey(view.config.preset, true)]: tokens,
+      }));
       setThinking(view.config.thinking);
       setEffort(view.config.reasoningEffort ?? '');
       setPreset(view.config.preset);
@@ -192,12 +272,18 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
   // money, join only when picked, unless there is nothing else.
   useEffect(() => {
     if (selected !== null || !machines?.length) return;
+    // The machines of the last race, those that are still here.
+    const kept = (remembered.machineIds ?? []).filter((id) => machines.some((m) => m.id === id));
+    if (kept.length > 0) {
+      setSelected(kept);
+      return;
+    }
     const local = machines.filter((m) => !m.cloud);
     if (!local.every((m) => statuses[m.id])) return;
     const ready = local.filter((m) => statuses[m.id]?.status?.activeModel).map((m) => m.id);
     const fallback = local[0] ?? machines.find((m) => m.cloud?.model) ?? machines[0];
     setSelected(ready.length > 0 ? ready : fallback ? [fallback.id] : []);
-  }, [selected, machines, statuses]);
+  }, [selected, machines, statuses, remembered]);
 
   const chosen = useMemo(
     () => (machines ?? []).filter((m) => selected?.includes(m.id)),
@@ -218,6 +304,14 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
   // Local models set the levels when there are any; cloud models take the nearest they offer.
   const effortLevels = loaded.length > 0 ? commonEfforts(loaded) : cloudEfforts(cloudModels);
   const effortValue = effort ?? (effortLevels.includes('low') ? 'low' : '');
+  const thinks = alwaysThinks || (canThink && thinking);
+  // Each prompt starts from its own Max tokens; a typed value stays with that prompt.
+  const tokensKey = maxTokensKey(preset, thinks);
+  const suggestedTokens = String(suggestedMaxTokens(preset, thinks));
+  const maxTokens = ownTokens[tokensKey] ?? suggestedTokens;
+  const setMaxTokens = (value: string) => setOwnTokens((own) => ({ ...own, [tokensKey]: value }));
+  const useSuggestedTokens = () =>
+    setOwnTokens((own) => Object.fromEntries(Object.entries(own).filter(([k]) => k !== tokensKey)));
 
   // The config the form describes, or the reason it cannot be sent yet. Only what is sent is
   // checked: latency mode hides Requests at once, and warm prefill sends no seed.
@@ -227,7 +321,7 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
     preset,
     prompt: preset === 'custom' ? prompt : '',
     maxTokens: fieldNumber(maxTokens),
-    thinking: alwaysThinks || (canThink && thinking),
+    thinking: thinks,
     reasoningEffort: effortValue && effortLevels.includes(effortValue) ? effortValue : null,
     prefill,
     sampling: {
@@ -390,6 +484,10 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
   );
   const telemetry = useTelemetry(panes.map((pane) => pane.key).filter((id) => !cloudIds.has(id)));
   const columns = Math.min(Math.max(panes.length, 1), 4);
+  const colorOf = useCallback(
+    (id: string) => machines?.find((m) => m.id === id)?.color ?? 'var(--accent)',
+    [machines],
+  );
 
   const votable =
     session !== null &&
@@ -534,7 +632,26 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
                   value={maxTokens}
                   onChange={(event) => setMaxTokens(event.target.value)}
                   disabled={running}
+                  aria-describedby="run-max-tokens-hint"
                 />
+                <p className="field-hint" id="run-max-tokens-hint" data-testid="max-tokens-hint">
+                  {maxTokens === suggestedTokens ? (
+                    'The default for this prompt.'
+                  ) : (
+                    <>
+                      Yours. The default for this prompt is{' '}
+                      {Number(suggestedTokens).toLocaleString('en-US')}.{' '}
+                      <button
+                        type="button"
+                        className="link-button"
+                        onClick={useSuggestedTokens}
+                        disabled={running}
+                      >
+                        Use it
+                      </button>
+                    </>
+                  )}
+                </p>
               </div>
               <div className="field">
                 <span className="field-label" id="thinking-label">
@@ -692,6 +809,19 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
               </p>
             </details>
             <PlanFields plan={plan} running={running} sharing={sharing} />
+            <div className="remembered-line">
+              <p className="field-hint" data-testid="text-remembered">
+                These settings stay for the next race, also after you leave this tab.
+              </p>
+              <button
+                type="button"
+                className="btn btn-quiet btn-small"
+                onClick={resetForm}
+                disabled={running}
+              >
+                Reset to defaults
+              </button>
+            </div>
             {thinking && canThink ? (
               <p className="field-hint">
                 Max tokens includes the thinking. If a model thinks until the limit, it never
@@ -760,6 +890,15 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
               />
             ))}
           </div>
+        ) : null}
+
+        {session && round && !running ? (
+          <CodeCheck
+            sessionId={session.id}
+            prompt={session.workload === 'text' ? session.config.prompt : null}
+            runs={round.runs}
+            colorOf={colorOf}
+          />
         ) : null}
 
         <RaceReport

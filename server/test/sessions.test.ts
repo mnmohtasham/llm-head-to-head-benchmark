@@ -3,8 +3,13 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { startMockServer, type RunningMock } from '@duel/test-servers';
 import {
+  checkCode,
   computeClientMetrics,
   expandEvents,
+  extractHtml,
+  ISLAND_LARGE_PROMPT,
+  PREVIEW_SHIM,
+  previewDocument,
   SseParser,
   type MachineView,
   type PreflightResult,
@@ -463,11 +468,18 @@ describe('pre-flight and presets', () => {
       'long-32k',
       'puzzle',
       'code',
+      'island-medium',
+      'island-large',
+      'island-day-night',
       'fixed-length',
     ]);
     const long = presets.find((p) => p.id === 'long-32k');
     expect(long?.words).toBeGreaterThan(25_000);
     expect(long?.preview).toContain('Summarize the argument of the text above');
+    // The island prompts are long too, but the preview shows them whole: they are the task itself.
+    const island = presets.find((p) => p.id === 'island-large');
+    expect(island?.words).toBeGreaterThan(3000);
+    expect(island?.preview).toBe(ISLAND_LARGE_PROMPT);
   });
 
   it('warm prefill reuses the cache from round two; cold never does, on either kind of machine', async () => {
@@ -856,5 +868,85 @@ describe('report and votes', () => {
         ties: 1,
       },
     ]);
+  });
+});
+
+describe('the page a model wrote', () => {
+  const QUICK = { stream: { startupMs: 5, tokenMs: 0, jitterMs: 0, reasoningTokens: 0 } };
+  const TASK = { prompt: 'Create a single self-contained HTML file that draws an island.' };
+
+  it('is served to a sandboxed frame, with the reporting script first and a policy of its own', async () => {
+    await control(linux, QUICK);
+    await control(mac, QUICK);
+    const session = await finished(
+      (await startSession([macId, linuxId], { ...TASK, maxTokens: 4096, thinking: false })).id,
+    );
+    const tidy = runOf(session, macId);
+    const rough = runOf(session, linuxId);
+    // The stand-ins write their pages word for word, so the check reads what a model would send.
+    expect(checkCode(tidy.answer).score).toBe(100);
+    expect(checkCode(rough.answer).score).toBeLessThan(75);
+
+    const page = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/sessions/${session.id}/preview/${tidy.id}`,
+    });
+    expect(page.statusCode).toBe(200);
+    expect(page.headers['content-type']).toBe('text/html; charset=utf-8');
+    expect(page.body).toBe(previewDocument(extractHtml(tidy.answer)?.html ?? ''));
+    expect(page.body.indexOf(PREVIEW_SHIM)).toBeLessThan(page.body.indexOf('mulberry32'));
+    // The page runs as a stranger: its own origin, no way back to this server, framed only by us.
+    const policy = String(page.headers['content-security-policy']);
+    expect(policy).toContain('sandbox allow-scripts');
+    expect(policy).not.toContain('allow-same-origin');
+    expect(policy).toContain("default-src 'none'");
+    expect(policy).toContain("frame-ancestors 'self'");
+    expect(policy).not.toContain("'self' ");
+    expect(policy.match(/connect-src [^;]*/)?.[0]).not.toContain("'self'");
+    expect(page.headers['x-frame-options']).toBe('SAMEORIGIN');
+    expect(page.headers['cache-control']).toBe('no-store');
+    expect(page.headers['x-content-type-options']).toBe('nosniff');
+
+    const file = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/sessions/${session.id}/preview/${rough.id}?download`,
+    });
+    expect(file.headers['content-disposition']).toMatch(/^attachment; filename=".+\.html"$/);
+    expect(file.body).toBe(extractHtml(rough.answer)?.html);
+    expect(file.body).not.toContain(PREVIEW_SHIM);
+
+    // Every other answer keeps the app's own policy.
+    const view = await ctx.app.inject({ method: 'GET', url: `/api/sessions/${session.id}` });
+    expect(view.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+    expect(view.headers['x-frame-options']).toBe('DENY');
+  });
+
+  it('is not there for a run with no page, an unknown run or an unknown race', async () => {
+    await control(linux, { stream: FAST });
+    const session = await finished((await startSession([linuxId])).id);
+    const run = runOf(session, linuxId);
+    for (const url of [
+      `/api/sessions/${session.id}/preview/${run.id}`,
+      `/api/sessions/${session.id}/preview/nope`,
+      `/api/sessions/nope/preview/${run.id}`,
+    ]) {
+      const response = await ctx.app.inject({ method: 'GET', url });
+      expect(response.statusCode, url).toBe(404);
+      expect(response.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+    }
+  });
+
+  it('a scripted answer is streamed word for word, and cut at Max tokens', async () => {
+    const text =
+      '```html\n<!DOCTYPE html>\n<html>\n  <body>\n    <p>one  two</p>\n  </body>\n</html>\n```\n';
+    await control(linux, { stream: { ...QUICK.stream, answerText: text } });
+    const whole = await single({ thinking: false });
+    expect(whole.answer).toBe(text);
+    const cut = await single({ thinking: false, maxTokens: 4 });
+    expect(text.startsWith(cut.answer)).toBe(true);
+    expect(cut.client?.finishReason).toBe('length');
+    expect(checkCode(cut.answer, { cutOff: true }).checks).toContainEqual(
+      expect.objectContaining({ id: 'complete', level: 'fail' }),
+    );
   });
 });

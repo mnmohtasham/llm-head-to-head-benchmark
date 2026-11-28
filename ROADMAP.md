@@ -71,6 +71,7 @@ A phase is finished only when all of these hold. "Completely testable" means exa
 | 20 | Docker | Run Model Duel on Linux, macOS or Windows with one `docker compose` command | 19 | S | v2.0 |
 | 21 | Production and security | An optional password, security headers and limits, no demo or stand-in servers in the app, smoke tests, MIT license | 20 | M | v2.1 |
 | 22 | More servers, suites and history | Race Ollama and OpenAI-compatible servers, run a matrix of races unattended, compare any runs and follow a machine over time | 21 | L | v2.2 |
+| 23 | Load settings that stay | Load Unsloth models with KV cache, speculative decoding, vision and llama-server settings, and keep the load and race settings for the next run | 22 | S | v2.3 |
 
 Sizes are rough and assume one developer working with a coding agent: S is 1 to 2 days, M is 3 to 5 days,
 L is 1 to 2 weeks.
@@ -864,6 +865,65 @@ Automated tests
 Exit checklist
 - [ ] Phase gate passes, except the real-machine script, which this phase skipped: its new servers
       were checked against stand-ins built from their documentation only.
+
+## Phase 23: Load settings that stay
+
+**You can** load an Unsloth model with the settings Unsloth Studio offers beyond context and slots:
+the KV cache type (or an MLX model's cache width), speculative decoding with drafted tokens per step
+and the draft model's cache type, the vision projector on or off, GPU placement with pinned layers and
+MoE layers on the CPU, batch sizes, load mode, context checkpoints and prompt cache RAM; see them on the
+model's pane and in a race's setup; and find the Load dialog and the Text tab as you left them, run
+after run. Asked by Mani on 2026-11-09. Needs: 22. Size: S.
+
+Scope
+- Load fields verified against the installed Unsloth Studio 2026.11.3 backend (PLAN.md 2.3), sent only
+  for the formats that use them, read back from status, and kept by reloads.
+- Pre-flight and the setup table compare drafted tokens per step and prompt batch sizes; the setup
+  table shows the vision projector.
+- The Load dialog remembers each model's last settings and quant; the Text tab remembers its whole form;
+  both in browser storage, with Reset to defaults (PLAN.md 7).
+- Two coding presets at two lengths, Island · medium and Island · large (one floating-island task),
+  to compare medium and long prompt processing (asked 2026-11-12).
+- Not in scope: races that send images to a vision model; multi-GPU placement; the managed vLLM and
+  SGLang engines inside Unsloth.
+
+Automated tests
+- Unit: the load body, format filtering, old saved settings, ranges, status fields present and absent,
+  vision from the quant listing, pre-flight wording.
+- Integration: a load with every new setting read back from the stand-in, kept by "Reload with N slots";
+  an MLX load keeps only its own settings; a load saved by 2.2 reloads with its settings.
+- Browser: the dialog loads with the new settings, shows them on the pane, and opens with them again
+  after a reload; the Text tab keeps its settings across a race, a tab change and a reload; Reset.
+
+Exit checklist
+- [ ] Phase gate passes; the real-machine load with the new settings waits for Mani's go-ahead, since a
+      load changes GPU memory.
+
+## Phase 24: Code check and the coding test
+
+**You can** race models on one coding test, a floating island in a single HTML file with a day mode and
+a night mode described in detail, then read what a static check finds in each answer's code, lane beside
+lane, and run the pages side by side with one switch that puts every page in day or night mode. Asked by
+Mani on 2026-11-25. Needs: 23. Size: M.
+
+Scope
+- A third island preset, Island · day and night: the medium brief plus the two modes and how each must
+  look, with Day and Night buttons under fixed ids. The two earlier island texts stay as they are.
+- Code check under a finished text round whose answers hold code: a score out of 100 from delivery, craft
+  and, for the island presets, the parts of the brief the code mentions. A static read; it runs nothing.
+- The pages side by side, on request: each in a sandboxed frame served with a policy of its own, reporting
+  errors, warnings and frames per second, with Day, Night, Restart and Stop for all of them at once.
+- The stand-in machines answer a request for one HTML file with a sample page, one tidy and one rough.
+- Not in scope: the score in result files, exports or runs sent to LLM Bench; running code that is not an
+  HTML page (the Code preset's Python and its tests); a judge model; screenshots kept with the race.
+
+Automated tests
+- Unit: finding the code, reading JavaScript, every check, the brief, the preview's script and messages.
+- Integration: the preview route and its headers, the 404s, a scripted answer word for word.
+- Browser: a race on the coding test, both checks, both pages running, the sandbox, the mode switch.
+
+Exit checklist
+- [ ] Phase gate passes; a race of two real models on the coding test waits for two reachable machines.
 
 ## Testing across phases
 

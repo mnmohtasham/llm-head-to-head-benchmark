@@ -40,6 +40,7 @@ export interface PreflightIssue {
     | 'speculative'
     | 'kv-cache'
     | 'gpu-memory'
+    | 'batch'
     | 'tokens'
     | 'slots'
     | 'context-slots'
@@ -78,7 +79,17 @@ const n = (value: number) => value.toLocaleString('en-US');
 
 function speculativeLabel(status: ModelStatus): string {
   if (!speculativeOn(status)) return 'off';
-  return [status.speculativeType, status.specDrafterKind].filter(Boolean).join(' · ');
+  const draft = status.specDraftMax ? `${n(status.specDraftMax)} draft tokens a step` : null;
+  return [status.speculativeType, status.specDrafterKind, draft].filter(Boolean).join(' · ');
+}
+
+/** Prompt batch and micro-batch, which set how fast a long prompt is read. */
+function batchLabel(status: ModelStatus): string {
+  const { batchSize: batch, microBatchSize: micro } = status;
+  if (typeof batch !== 'number' && typeof micro !== 'number') return 'the default batch sizes';
+  const size = (value: number | null | undefined) =>
+    typeof value === 'number' ? n(value) : 'default';
+  return `batch ${size(batch)}, micro-batch ${size(micro)}`;
 }
 
 /**
@@ -308,6 +319,7 @@ export function preflightIssues(
   compareUnsloth('speculative', 'speculative decoding', speculativeLabel);
   compareUnsloth('kv-cache', 'KV cache types', (s) => s.cacheTypeKv ?? 'the default');
   compareUnsloth('gpu-memory', 'GPU memory modes', (s) => s.gpuMemoryMode ?? 'the default');
+  compareUnsloth('batch', 'prompt batch sizes', batchLabel);
   const speculative = loaded.filter((m) => speculativeOn(m.status));
   if (speculative.length > 0 && speculative.length === loaded.length) {
     warning(

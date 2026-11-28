@@ -376,6 +376,108 @@ test.describe('presets, prefill and pre-flight', () => {
     }
   });
 
+  test('the island presets show their whole brief', async ({ page }) => {
+    await setUp(page, [LINUX.name], { preset: 'Island · medium', ready: false });
+    const preview = page.getByTestId('preset-preview');
+    await expect(preview).toContainText('roughly 1,400 tokens');
+    await expect(preview).toContainText('Output only the complete HTML in one code block.');
+    await page
+      .getByRole('radiogroup', { name: 'Prompt' })
+      .getByRole('radio', { name: 'Island · large' })
+      .click();
+    await expect(preview).toContainText('roughly 4,800 tokens');
+    await expect(preview).toContainText('20. Acceptance checklist');
+    await expect(preview).not.toContainText('On Liberty');
+  });
+
+  test('the coding test checks both pages and runs them side by side', async ({
+    page,
+    request,
+  }) => {
+    for (const mock of MOCKS) {
+      await stream(request, mock, { startupMs: 50, tokenMs: 1, reasoningTokens: 0 });
+    }
+    await setUp(page, [MAC.name, LINUX.name], {
+      preset: 'Island · day and night',
+      thinking: false,
+      maxTokens: 8192,
+    });
+    await expect(page.getByTestId('preset-preview')).toContainText('Day mode is bright and clear');
+    await expect(page.getByTestId('code-check')).toHaveCount(0);
+    await startAndFinish(page, [MAC.name, LINUX.name]);
+
+    // The static read: the stand-in Mac writes a tidy page, the Linux one a rough page.
+    const check = page.getByTestId('code-check');
+    const score = async (name: string) =>
+      Number(await check.locator(`[data-testid="code-score"][data-machine="${name}"]`).innerText());
+    expect(await score(MAC.name)).toBeGreaterThan(await score(LINUX.name));
+    await expect(check.getByTestId('code-brief')).toHaveText([/of 21 parts/, /of 21 parts/]);
+    const cells = (id: string) => check.locator(`td[data-check="${id}"]`);
+    await expect(cells('placeholders').nth(0)).toHaveAttribute('data-level', 'pass');
+    await expect(cells('placeholders').nth(1)).toHaveAttribute('data-level', 'fail');
+    await expect(cells('placeholders').nth(1)).toContainText('TODO');
+    await expect(cells('self-contained').nth(1)).toContainText('fonts.googleapis.com');
+    await expect(cells('declarations').nth(1)).toHaveAttribute('data-level', 'warn');
+
+    // Nothing a model wrote runs until asked.
+    await expect(page.locator('iframe')).toHaveCount(0);
+    await check.getByRole('button', { name: 'Run the pages' }).click();
+    const preview = (name: string) =>
+      check.getByTestId('preview-pane').and(page.locator(`[data-machine="${name}"]`));
+    await expect(preview(MAC.name).getByTestId('preview-status')).toContainText(
+      /No errors · \d+ frames\/sec · drawing on a canvas/,
+      { timeout: 15_000 },
+    );
+    await expect(preview(LINUX.name).getByTestId('preview-status')).toContainText(/\d+ errors/, {
+      timeout: 15_000,
+    });
+    await expect(preview(LINUX.name).getByTestId('preview-errors')).toContainText(
+      'drawBirds is not defined',
+    );
+    // The page runs in a sandbox: its frame has an origin of its own and cannot reach the app.
+    await expect(preview(MAC.name).locator('iframe')).toHaveAttribute(
+      'sandbox',
+      'allow-scripts allow-pointer-lock',
+    );
+    const frame = preview(MAC.name).frameLocator('iframe');
+    expect(await frame.locator('body').evaluate(() => window.origin)).toBe('null');
+    expect(
+      await frame.locator('body').evaluate(() =>
+        fetch('/api/machines').then(
+          () => 'reached',
+          () => 'refused',
+        ),
+      ),
+    ).toBe('refused');
+
+    // One switch puts every page in night mode, through the page's own button.
+    await expect(frame.locator('body')).toHaveAttribute('data-mode', 'day');
+    await check.getByRole('button', { name: 'Night', exact: true }).click();
+    await expect(frame.locator('body')).toHaveAttribute('data-mode', 'night');
+    await expect(frame.locator('#mode-night')).toHaveAttribute('aria-pressed', 'true');
+    await expect(preview(LINUX.name).getByTestId('preview-status')).toContainText(
+      'no Night button on this page',
+    );
+    await check.getByRole('button', { name: 'Day', exact: true }).click();
+    await expect(frame.locator('body')).toHaveAttribute('data-mode', 'day');
+
+    // Opened alone there is no panel around the page, so the page itself shows its errors.
+    const [alone] = await Promise.all([
+      page.waitForEvent('popup'),
+      preview(LINUX.name).getByRole('link', { name: 'Open alone' }).click(),
+    ]);
+    await expect(alone.locator('#model-duel-errors')).toContainText('drawBirds is not defined');
+    await alone.close();
+
+    await check.getByRole('button', { name: 'Stop' }).click();
+    await expect(page.locator('iframe')).toHaveCount(0);
+
+    // A race that wrote no code shows no check.
+    await setUp(page, [LINUX.name], { thinking: false });
+    await startAndFinish(page, [LINUX.name]);
+    await expect(page.getByTestId('code-check')).toHaveCount(0);
+  });
+
   test('the 32K preset is stopped by pre-flight on a 16K context', async ({ page, request }) => {
     await request.post(`${LINUX_MOCK}/api/inference/load`, {
       headers: { authorization: `Bearer ${LINUX.apiKey}` },
@@ -658,5 +760,89 @@ test.describe('one machine', () => {
       .click();
     await expect(page.getByTestId('preflight-status')).toContainText('All clear');
     await expect(page.getByRole('button', { name: 'Start' })).toBeEnabled();
+  });
+
+  test('keeps the race settings for the next race, after leaving the tab and after a reload', async ({
+    page,
+  }) => {
+    await setUp(page, [LINUX.name], { maxTokens: 333, rounds: 2, prefill: 'Warm' });
+    await page.getByRole('textbox', { name: 'Custom prompt' }).fill('Why do cats purr?');
+    await page.getByText('Sampling', { exact: true }).click();
+    await page.getByLabel('Temperature').fill('0.2');
+    await expect(page.getByTestId('preflight-status')).toContainText('All clear');
+    await startAndFinish(page, [LINUX.name]);
+    await expect(page.getByLabel('Max tokens')).toHaveValue('333');
+
+    const radio = (group: string, option: string) =>
+      page.getByRole('radiogroup', { name: group }).getByRole('radio', { name: option });
+    const expectKept = async () => {
+      await expect(page.getByLabel('Max tokens')).toHaveValue('333');
+      await expect(page.getByRole('textbox', { name: 'Custom prompt' })).toHaveValue(
+        'Why do cats purr?',
+      );
+      await expect(page.getByRole('textbox', { name: 'Rounds', exact: true })).toHaveValue('2');
+      await expect(radio('Prefill', 'Warm')).toHaveAttribute('aria-checked', 'true');
+      await expect(radio('Warm-up', 'Off')).toHaveAttribute('aria-checked', 'true');
+      await expect(page.getByLabel('Temperature')).toHaveValue('0.2');
+      await expect(page.getByRole('checkbox', { name: new RegExp(LINUX.name) })).toBeChecked();
+      await expect(page.getByRole('checkbox', { name: new RegExp(MAC.name) })).not.toBeChecked();
+    };
+
+    await page.getByRole('link', { name: 'Models', exact: true }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Models', exact: true, level: 1 }),
+    ).toBeVisible();
+    await page.getByRole('link', { name: 'Text', exact: true }).click();
+    await expectKept();
+    await page.reload();
+    await expectKept();
+
+    // Reset brings back the first visit's settings; the machines stay picked.
+    await page.getByRole('button', { name: 'Reset to defaults' }).click();
+    await expect(page.getByLabel('Max tokens')).toHaveValue('2048');
+    await expect(page.getByRole('textbox', { name: 'Rounds', exact: true })).toHaveValue('3');
+    await expect(radio('Prefill', 'Cold')).toHaveAttribute('aria-checked', 'true');
+    await expect(radio('Warm-up', 'On')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByLabel('Temperature')).toHaveValue('0.6');
+    await expect(page.getByRole('checkbox', { name: new RegExp(LINUX.name) })).toBeChecked();
+    await page.reload();
+    await expect(page.getByLabel('Max tokens')).toHaveValue('2048');
+  });
+
+  test('each prompt starts from its own Max tokens, and a typed value stays with it', async ({
+    page,
+    request,
+  }) => {
+    await ensureMachines(request);
+    await setUp(page, [LINUX.name], { thinking: false, ready: false });
+    await page.getByRole('button', { name: 'Reset to defaults' }).click();
+    const radio = (group: string, option: string) =>
+      page.getByRole('radiogroup', { name: group }).getByRole('radio', { name: option });
+    const tokens = page.getByLabel('Max tokens');
+    const hint = page.getByTestId('max-tokens-hint');
+
+    // A page of code needs far more room than a one-sentence answer, and thinking more still.
+    await radio('Thinking', 'Off').click();
+    await radio('Prompt', 'Island · day and night').click();
+    await expect(tokens).toHaveValue('16000');
+    await expect(hint).toHaveText('The default for this prompt.');
+    await radio('Thinking', 'On').click();
+    await expect(tokens).toHaveValue('24000');
+    await radio('Prompt', 'Short').click();
+    await expect(tokens).toHaveValue('2048');
+
+    // A typed value belongs to its prompt: the others keep their defaults.
+    await tokens.fill('300');
+    await expect(hint).toContainText('The default for this prompt is 2,048.');
+    await radio('Prompt', 'Puzzle').click();
+    await expect(tokens).toHaveValue('4096');
+    await radio('Prompt', 'Short').click();
+    await expect(tokens).toHaveValue('300');
+    await page.reload();
+    await expect(tokens).toHaveValue('300');
+
+    await hint.getByRole('button', { name: 'Use it' }).click();
+    await expect(tokens).toHaveValue('2048');
+    await expect(hint).toHaveText('The default for this prompt.');
   });
 });

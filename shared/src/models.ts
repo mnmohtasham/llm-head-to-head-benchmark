@@ -34,6 +34,8 @@ export interface LocalModel {
   quants: QuantInfo[];
   defaultQuant: string | null;
   nativeContextLength: number | null;
+  /** Whether a vision projector (mmproj) is on disk next to the weights; null when unknown. */
+  hasVision: boolean | null;
   /** Why the quant list is short or missing, when it is. */
   note: string | null;
 }
@@ -71,8 +73,64 @@ export const KV_CACHE_TYPES = [
 ] as const;
 export type KvCacheType = (typeof KV_CACHE_TYPES)[number];
 
-export const MAX_CONTEXT_LENGTH = 1_048_576;
+/** MLX names a cache width, not a llama.cpp type: `auto` is unquantized, `tq-*` is TurboQuant. */
+export const MLX_KV_QUANTS = [
+  'auto',
+  '8',
+  '6',
+  '5',
+  '4',
+  '3',
+  '2',
+  'tq-4',
+  'tq-3.5',
+  'tq-3',
+  'tq-2',
+] as const;
+export type MlxKvQuant = (typeof MLX_KV_QUANTS)[number];
+export const MLX_KV_QUANT_LABELS: Record<MlxKvQuant, string> = {
+  auto: 'Unquantized',
+  '8': '8-bit',
+  '6': '6-bit',
+  '5': '5-bit',
+  '4': '4-bit',
+  '3': '3-bit',
+  '2': '2-bit',
+  'tq-4': 'TurboQuant 4-bit',
+  'tq-3.5': 'TurboQuant 3.5-bit',
+  'tq-3': 'TurboQuant 3-bit',
+  'tq-2': 'TurboQuant 2-bit',
+};
 
+/** How llama-server reads the weights off disk (`--load-mode`). */
+export const LOAD_MODES = ['auto', 'mmap', 'mlock', 'mmap+mlock', 'dio', 'none'] as const;
+export type LoadMode = (typeof LOAD_MODES)[number];
+export const LOAD_MODE_LABELS: Record<LoadMode, string> = {
+  auto: 'Auto: memory-map where possible',
+  mmap: 'Memory-map (mmap)',
+  mlock: 'Lock in RAM (mlock)',
+  'mmap+mlock': 'Memory-map and lock (mmap + mlock)',
+  dio: 'Direct I/O',
+  none: 'No special mode',
+};
+
+export const GPU_MEMORY_MODES = ['auto', 'manual'] as const;
+export type GpuMemoryMode = (typeof GPU_MEMORY_MODES)[number];
+
+export const MAX_CONTEXT_LENGTH = 1_048_576;
+/** Unsloth's limits for the llama-server flags it forwards. */
+export const MAX_BATCH_SIZE = 65_536;
+export const MAX_CONTEXT_CHECKPOINTS = 256;
+export const MAX_CACHE_RAM_MIB = 1_048_576;
+export const MAX_DRAFT_TOKENS = 16;
+
+const wholeOrNull = (min: number, max: number, below: string, above: string) =>
+  z.number().int('Use a whole number.').min(min, below).max(max, above).nullable().default(null);
+
+/**
+ * Settings sent with every load. The fields after `extraArgs` came in phase 23; each has a default
+ * that matches Unsloth's own, so loads saved by earlier versions still read and reload the same.
+ */
 export const loadSettingsSchema = z.object({
   /** 0 lets Unsloth pick the context size. */
   contextLength: z
@@ -95,6 +153,60 @@ export const loadSettingsSchema = z.object({
   /** null keeps Unsloth's default. */
   cacheTypeKv: z.enum(KV_CACHE_TYPES).nullable(),
   extraArgs: z.array(z.string().min(1).max(200)).max(40, 'Too many extra arguments.'),
+  /** The KV cache of an MLX model, which MLX sizes by width. null keeps Unsloth's default. */
+  mlxKvQuant: z.enum(MLX_KV_QUANTS).nullable().default(null),
+  /** Load the vision projector of a model that has one. Off frees its memory and image input. */
+  vision: z.boolean().default(true),
+  /** Tokens drafted per step for MTP, DSpark or DFlash; null keeps the platform default (2 or 3). */
+  specDraftMax: wholeOrNull(
+    1,
+    MAX_DRAFT_TOKENS,
+    'Draft at least 1 token per step.',
+    'Unsloth drafts at most 16 tokens per step.',
+  ),
+  /** KV cache type of a separate draft model's context. null keeps llama.cpp's f16. */
+  specDraftCacheType: z.enum(KV_CACHE_TYPES).nullable().default(null),
+  /** auto: Unsloth places the model and caps the context to fit. manual: llama.cpp or you do. */
+  gpuMemoryMode: z.enum(GPU_MEMORY_MODES).default('auto'),
+  /** Manual mode only: -1 lets llama.cpp fit the layers, 0 or more pins that many on the GPU. */
+  gpuLayers: z
+    .number()
+    .int('Use a whole number of layers.')
+    .min(-1, 'Use -1 to let llama.cpp fit the layers.')
+    .max(10_000, 'That is more layers than any model has.')
+    .default(-1),
+  /** Manual mode with pinned layers only: MoE expert layers kept on the CPU. */
+  cpuMoeLayers: z
+    .number()
+    .int('Use a whole number of layers.')
+    .min(0, 'Use 0 to keep every expert layer on the GPU.')
+    .max(10_000, 'That is more layers than any model has.')
+    .default(0),
+  /** llama-server `--batch-size`; null keeps llama.cpp's 2048. */
+  batchSize: wholeOrNull(1, MAX_BATCH_SIZE, 'Use at least 1.', 'Unsloth allows at most 65,536.'),
+  /** llama-server `--ubatch-size`; null keeps llama.cpp's 512. */
+  microBatchSize: wholeOrNull(
+    1,
+    MAX_BATCH_SIZE,
+    'Use at least 1.',
+    'Unsloth allows at most 65,536.',
+  ),
+  /** null keeps llama.cpp's default. */
+  loadMode: z.enum(LOAD_MODES).nullable().default(null),
+  /** llama-server `--ctx-checkpoints`; null keeps llama.cpp's 32, 0 turns them off. */
+  contextCheckpoints: wholeOrNull(
+    0,
+    MAX_CONTEXT_CHECKPOINTS,
+    'Use 0 to turn checkpoints off.',
+    'Unsloth allows at most 256.',
+  ),
+  /** llama-server `--cache-ram` in MiB; null keeps llama.cpp's 8192, 0 turns it off, -1 is no limit. */
+  cacheRamMib: wholeOrNull(
+    -1,
+    MAX_CACHE_RAM_MIB,
+    'Use -1 for no limit.',
+    'Unsloth allows at most 1,048,576 MiB.',
+  ),
 });
 export type LoadSettings = z.infer<typeof loadSettingsSchema>;
 
@@ -105,7 +217,64 @@ export const DEFAULT_LOAD_SETTINGS: LoadSettings = {
   parallelSlots: 1,
   cacheTypeKv: null,
   extraArgs: [],
+  mlxKvQuant: null,
+  vision: true,
+  specDraftMax: null,
+  specDraftCacheType: null,
+  gpuMemoryMode: 'auto',
+  gpuLayers: -1,
+  cpuMoeLayers: 0,
+  batchSize: null,
+  microBatchSize: null,
+  loadMode: null,
+  contextCheckpoints: null,
+  cacheRamMib: null,
 };
+
+/**
+ * Load settings from a file or browser storage that an earlier version wrote, with the fields it
+ * did not know filled in. Anything that does not read as settings gives the defaults.
+ */
+export function normalizeLoadSettings(raw: unknown): LoadSettings {
+  const parsed = loadSettingsSchema.safeParse(raw);
+  return parsed.success ? parsed.data : { ...DEFAULT_LOAD_SETTINGS };
+}
+
+/** Whether the speculative setting can draft tokens with a drafter, so draft settings apply. */
+export function draftsWithDrafter(type: SpeculativeType): boolean {
+  return type !== 'off' && type !== 'ngram';
+}
+
+/**
+ * The settings with the ones this format does not use put back to their defaults, so a load's
+ * record shows only what applied. Unsloth reads llama-server's flags for GGUF only, the MLX cache
+ * width for MLX only, and speculative decoding for both.
+ */
+export function settingsForFormat(settings: LoadSettings, format: ModelFormat): LoadSettings {
+  const d = DEFAULT_LOAD_SETTINGS;
+  const gguf = format === 'gguf';
+  const speculates = format !== 'safetensors';
+  const drafts = speculates && draftsWithDrafter(settings.speculativeType);
+  const pinned = gguf && settings.gpuMemoryMode === 'manual' && settings.gpuLayers >= 0;
+  return {
+    ...settings,
+    speculativeType: speculates ? settings.speculativeType : d.speculativeType,
+    specDraftMax: drafts ? settings.specDraftMax : d.specDraftMax,
+    specDraftCacheType: gguf && drafts ? settings.specDraftCacheType : d.specDraftCacheType,
+    cacheTypeKv: gguf ? settings.cacheTypeKv : d.cacheTypeKv,
+    mlxKvQuant: format === 'mlx' ? settings.mlxKvQuant : d.mlxKvQuant,
+    vision: gguf ? settings.vision : d.vision,
+    gpuMemoryMode: gguf ? settings.gpuMemoryMode : d.gpuMemoryMode,
+    gpuLayers: gguf && settings.gpuMemoryMode === 'manual' ? settings.gpuLayers : d.gpuLayers,
+    cpuMoeLayers: pinned ? settings.cpuMoeLayers : d.cpuMoeLayers,
+    batchSize: gguf ? settings.batchSize : d.batchSize,
+    microBatchSize: gguf ? settings.microBatchSize : d.microBatchSize,
+    loadMode: gguf ? settings.loadMode : d.loadMode,
+    contextCheckpoints: gguf ? settings.contextCheckpoints : d.contextCheckpoints,
+    cacheRamMib: gguf ? settings.cacheRamMib : d.cacheRamMib,
+    extraArgs: gguf ? settings.extraArgs : d.extraArgs,
+  };
+}
 
 export const loadRequestSchema = z.object({
   machineIds: z.array(z.string().min(1)).min(1, 'Pick at least one machine.').max(16),
@@ -214,12 +383,14 @@ export function mergeLocalModels(
       quants: [],
       defaultQuant: null,
       nativeContextLength: null,
+      hasVision: null,
       note: null,
     };
     if (format === 'gguf') {
       const answer = variants[loadId];
       const body = answer?.status === 200 ? obj(answer.body) : null;
       if (body) {
+        model.hasVision = typeof body.has_vision === 'boolean' ? body.has_vision : null;
         for (const v of list(body.variants).map(obj)) {
           const quant = str(v?.quant);
           if (!v || !quant || v.downloaded !== true || v.partial === true) continue;
@@ -291,13 +462,18 @@ export function localQuantName(model: LocalModel, quant: string | null): string 
   return model.quants.find((q) => sameId(q.quant, quant))?.quant ?? quant;
 }
 
-/** The body for `POST /api/inference/load`. Every setting is sent, so Unsloth defaults cannot differ. */
+/**
+ * The body for `POST /api/inference/load`. Every setting is sent, so Unsloth defaults cannot
+ * differ; a null asks for Unsloth's or llama.cpp's own default. Unsloth ignores the GGUF fields for
+ * MLX models and the MLX fields for GGUF ones, and versions before a field ignore it.
+ */
 export function unslothLoadBody(
   model: LocalModel,
   quant: string | null,
   settings: LoadSettings,
   requestId: string,
 ): Record<string, unknown> {
+  const manual = settings.gpuMemoryMode === 'manual';
   return {
     model_path: model.loadId,
     load_request_id: requestId,
@@ -305,8 +481,20 @@ export function unslothLoadBody(
     max_seq_length: settings.contextLength,
     reasoning_budget: settings.reasoningBudget,
     speculative_type: settings.speculativeType,
+    spec_draft_n_max: settings.specDraftMax,
+    spec_draft_cache_type: settings.specDraftCacheType,
     n_parallel: settings.parallelSlots,
     cache_type_kv: settings.cacheTypeKv,
+    mlx_kv_quant: settings.mlxKvQuant,
+    disable_vision: !settings.vision,
+    gpu_memory_mode: settings.gpuMemoryMode,
+    gpu_layers: manual ? settings.gpuLayers : -1,
+    n_cpu_moe: manual && settings.gpuLayers >= 0 ? settings.cpuMoeLayers : 0,
+    n_batch: settings.batchSize,
+    n_ubatch: settings.microBatchSize,
+    load_mode: settings.loadMode,
+    ctx_checkpoints: settings.contextCheckpoints,
+    cache_ram: settings.cacheRamMib,
     llama_extra_args: settings.extraArgs,
     load_in_4bit: true,
     force_reload: false,
@@ -342,6 +530,29 @@ export interface ModelStatus {
   memoryWarning: string | null;
   loading: string[];
   isVision: boolean;
+  /*
+   * Read from Unsloth since phase 23. Absent in statuses recorded before, and from the other
+   * servers; null when this Unsloth version does not report the field or llama.cpp's default runs.
+   */
+  /** The load left the vision projector out on purpose. */
+  visionDisabled?: boolean | null;
+  /** How Unsloth recovered a projector that would not start: on the CPU, or text-only. */
+  mmprojFallbackReason?: string | null;
+  /** Tokens drafted per step, when set; null means the platform default. */
+  specDraftMax?: number | null;
+  specDraftCacheType?: string | null;
+  /** MLX KV cache quantization in effect, for example `8` or `tq-3`. */
+  mlxKvQuant?: string | null;
+  /** Layers llama.cpp placed on a GPU, when it said; the only account of an auto placement. */
+  offloadedLayers?: number | null;
+  cpuMoeLayers?: number | null;
+  batchSize?: number | null;
+  microBatchSize?: number | null;
+  loadMode?: string | null;
+  contextCheckpoints?: number | null;
+  cacheRamMib?: number | null;
+  /** The llama-server arguments the load passed through; null when none or not reported. */
+  extraArgs?: string[] | null;
   /** Set for the servers whose status Model Duel reads into this shape. Absent means Unsloth. */
   server?: 'lmstudio' | 'ollama' | 'openai-compatible';
   /** What LM Studio says about its loaded model beyond Unsloth's fields. */
@@ -354,6 +565,9 @@ export function normalizeStatus(body: unknown): ModelStatus {
   const b = obj(body) ?? {};
   const activeModel = str(b.active_model);
   const strings = (v: unknown) => list(v).filter((x): x is string => typeof x === 'string');
+  // A field this Unsloth version does not send stays undefined: unknown, not the default.
+  const reported = <T>(key: string, read: (v: unknown) => T): T | undefined =>
+    key in b ? read(b[key]) : undefined;
   return {
     activeModel,
     modelIdentifier: str(b.model_identifier) ?? activeModel,
@@ -386,6 +600,24 @@ export function normalizeStatus(body: unknown): ModelStatus {
     memoryWarning: str(b.memory_warning),
     loading: strings(b.loading),
     isVision: b.is_vision === true,
+    visionDisabled:
+      'disable_vision' in b || 'vision_disabled_by_user' in b
+        ? b.vision_disabled_by_user === true || b.disable_vision === true
+        : undefined,
+    mmprojFallbackReason: reported('mmproj_fallback_reason', str),
+    specDraftMax: reported('spec_draft_n_max', num),
+    specDraftCacheType: reported('requested_spec_draft_cache_type', str),
+    mlxKvQuant: reported('mlx_kv_quant', str),
+    offloadedLayers: reported('offloaded_layers', num),
+    cpuMoeLayers: reported('n_cpu_moe', num),
+    batchSize: reported('requested_n_batch', num),
+    microBatchSize: reported('requested_n_ubatch', num),
+    loadMode: reported('requested_load_mode', str),
+    contextCheckpoints: reported('requested_ctx_checkpoints', num),
+    cacheRamMib: reported('requested_cache_ram', num),
+    extraArgs: reported('requested_llama_extra_args', (v) =>
+      Array.isArray(v) ? strings(v) : null,
+    ),
   };
 }
 

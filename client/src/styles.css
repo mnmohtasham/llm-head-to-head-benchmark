@@ -991,6 +991,50 @@ textarea {
   gap: 14px;
 }
 
+/* Load dialog: settings grouped by what they change */
+.load-group {
+  min-width: 0;
+  margin: 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.load-group > legend {
+  padding: 0 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.load-group select:disabled,
+.load-group input:disabled {
+  cursor: not-allowed;
+}
+
+.remembered-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+.remembered-line .field-hint {
+  flex: 1 1 260px;
+}
+
+.advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .machine-checks {
   display: flex;
   flex-direction: column;
@@ -2578,4 +2622,148 @@ textarea {
 .suite-issues {
   margin: 4px 0 0;
   padding-left: 18px;
+}
+
+/* Code check: what a static read of each answer's code finds, and the pages running side by side. */
+.code-check {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.code-check .section-title {
+  margin: 0;
+}
+
+.code-table td {
+  min-width: 220px;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  white-space: normal;
+}
+
+.code-table tbody th {
+  width: 240px;
+}
+
+.code-note {
+  display: block;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.code-group th,
+.code-group td {
+  padding-top: 16px;
+  color: var(--text);
+  font-weight: 700;
+}
+
+.code-score {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 30px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+}
+
+.code-score-best {
+  color: var(--accent);
+}
+
+.check {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.check-pass {
+  color: var(--ok);
+}
+
+.check-warn {
+  color: var(--warn);
+}
+
+.check-fail {
+  color: var(--error);
+}
+
+.code-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.code-preview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.code-preview-bar .hero-label {
+  margin: 0 auto 0 0;
+}
+
+.preview-card {
+  background: var(--panel-raised);
+}
+
+.preview-links {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.preview-frame {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  min-height: 320px;
+  border: 1px solid var(--line-strong);
+  background: var(--inset);
+}
+
+.preview-status {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.preview-status-bad {
+  color: var(--error);
+}
+
+.preview-errors {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+/* A small action inside a sentence, such as taking a field's default back. */
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.link-button:hover:not(:disabled) {
+  color: var(--accent-hover);
+}
+
+.link-button:disabled {
+  color: var(--faint);
+  cursor: default;
 }

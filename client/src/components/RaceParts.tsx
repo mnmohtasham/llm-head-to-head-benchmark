@@ -89,12 +89,23 @@ export const PLAN_LABELS: Readonly<Record<string, string>> = {
 };
 
 /** The rounds, warm-up, pause and order fields, kept as text while the user types. */
-export function usePlan() {
-  const [rounds, setRounds] = useState(String(DEFAULT_PLAN.rounds));
-  const [warmup, setWarmup] = useState(DEFAULT_PLAN.warmup);
-  const [settleSeconds, setSettleSeconds] = useState(String(DEFAULT_PLAN.settleMs / 1000));
-  const [sequencing, setSequencing] = useState(DEFAULT_PLAN.sequencing);
-  const [statistic, setStatistic] = useState<Statistic>('median');
+/** The plan's fields as typed, for a page that starts from remembered ones. */
+export interface PlanStart {
+  rounds?: string;
+  warmup?: boolean;
+  settleSeconds?: string;
+  sequencing?: RunPlan['sequencing'];
+  statistic?: Statistic;
+}
+
+export function usePlan(start: PlanStart = {}) {
+  const [rounds, setRounds] = useState(() => start.rounds ?? String(DEFAULT_PLAN.rounds));
+  const [warmup, setWarmup] = useState(() => start.warmup ?? DEFAULT_PLAN.warmup);
+  const [settleSeconds, setSettleSeconds] = useState(
+    () => start.settleSeconds ?? String(DEFAULT_PLAN.settleMs / 1000),
+  );
+  const [sequencing, setSequencing] = useState(() => start.sequencing ?? DEFAULT_PLAN.sequencing);
+  const [statistic, setStatistic] = useState<Statistic>(() => start.statistic ?? 'median');
   const fill = useCallback((plan: RunPlan) => {
     setRounds(String(plan.rounds));
     setWarmup(plan.warmup);

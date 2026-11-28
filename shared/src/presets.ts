@@ -1,3 +1,9 @@
+import {
+  ISLAND_DAY_NIGHT_PROMPT,
+  ISLAND_LARGE_PROMPT,
+  ISLAND_MEDIUM_PROMPT,
+} from './islandPrompts';
+
 /**
  * Prompt presets. The long ones are cut from the start of Mill's "On Liberty", which the server
  * holds, and end with a fixed instruction; their exact token count comes from each machine's own
@@ -9,6 +15,9 @@ export const PRESET_IDS = [
   'long-32k',
   'puzzle',
   'code',
+  'island-medium',
+  'island-large',
+  'island-day-night',
   'fixed-length',
   'custom',
 ] as const;
@@ -41,6 +50,24 @@ export const PRESETS: readonly PresetInfo[] = [
   },
   { id: 'code', label: 'Code', description: 'A small programming task with tests.' },
   {
+    id: 'island-medium',
+    label: 'Island · medium',
+    description:
+      'A large coding task, a procedurally generated Three.js floating island in one HTML file, as a detailed brief of roughly 1,400 tokens. The answer runs to many thousands of tokens, so give it a high Max tokens. Pair it with Island · large to compare prompt processing on a medium and a long prompt for the same task.',
+  },
+  {
+    id: 'island-large',
+    label: 'Island · large',
+    description:
+      'The same floating island task as a full specification of roughly 4,800 tokens, with exact numbers for every part. The answer runs to many thousands of tokens, so give it a high Max tokens.',
+  },
+  {
+    id: 'island-day-night',
+    label: 'Island · day and night',
+    description:
+      'The coding test: the floating island brief with a day mode and a night mode described in detail, roughly 1,800 tokens. Each answer is one HTML file, which the Code check below the race reads, scores and runs side by side, with one switch that puts every page in day or night mode. Give it a high Max tokens.',
+  },
+  {
     id: 'fixed-length',
     label: 'Fixed length',
     description:
@@ -48,6 +75,30 @@ export const PRESETS: readonly PresetInfo[] = [
   },
   { id: 'custom', label: 'Custom', description: 'Your own prompt.' },
 ];
+
+/**
+ * The Max tokens the Text tab fills in for a prompt, thinking off and on: enough for a whole
+ * answer, and for the thinking before it, which counts against the same limit. The long prompts
+ * keep the room their context leaves. Fixed length writes exactly this many, so it stays short.
+ * A custom prompt can be anything, so it keeps the general default.
+ */
+export const SUGGESTED_MAX_TOKENS: Readonly<Record<PresetId, readonly [off: number, on: number]>> =
+  {
+    short: [256, 2048],
+    puzzle: [1024, 4096],
+    code: [2048, 4096],
+    'long-8k': [512, 512],
+    'long-32k': [2048, 2048],
+    'island-medium': [16000, 24000],
+    'island-large': [16000, 24000],
+    'island-day-night': [16000, 24000],
+    'fixed-length': [512, 512],
+    custom: [2048, 2048],
+  };
+
+export function suggestedMaxTokens(preset: PresetId, thinking: boolean): number {
+  return SUGGESTED_MAX_TOKENS[preset][thinking ? 1 : 0];
+}
 
 export const SHORT_PROMPT =
   'In one sentence, what is the difference between latency and throughput?';
@@ -97,6 +148,12 @@ export function presetPrompt(id: PresetId, source: string, custom: string): stri
       return PUZZLE_PROMPT;
     case 'code':
       return CODE_PROMPT;
+    case 'island-medium':
+      return ISLAND_MEDIUM_PROMPT;
+    case 'island-large':
+      return ISLAND_LARGE_PROMPT;
+    case 'island-day-night':
+      return ISLAND_DAY_NIGHT_PROMPT;
     case 'fixed-length':
       return FIXED_LENGTH_PROMPT;
     case 'long-8k':
