@@ -323,7 +323,8 @@ const SETUP: readonly SetupSpec[] = [
       if (!s) return 'n/a';
       if (other(p)) return NOT_REPORTED;
       if (!speculativeOn(s)) return s.specFallbackReason ? `off (${s.specFallbackReason})` : 'off';
-      return [s.speculativeType, s.specDrafterKind].filter(Boolean).join(' · ');
+      const draft = s.specDraftMax ? `${s.specDraftMax} draft tokens a step` : null;
+      return [s.speculativeType, s.specDrafterKind, draft].filter(Boolean).join(' · ');
     },
   },
   {
@@ -347,6 +348,32 @@ const SETUP: readonly SetupSpec[] = [
           ? NOT_REPORTED
           : (p.statusBefore.gpuMemoryMode ?? 'Unsloth default')
         : 'n/a',
+  },
+  {
+    key: 'batch',
+    label: 'Prompt batch',
+    matters: true,
+    pick: (p) => {
+      const s = p.statusBefore;
+      if (!s) return 'n/a';
+      if (other(p)) return NOT_REPORTED;
+      // Races recorded before phase 23 did not read these.
+      if (s.batchSize === undefined) return 'not recorded';
+      const size = (value: number | null | undefined) =>
+        typeof value === 'number' ? value.toLocaleString('en-US') : 'default';
+      return `${size(s.batchSize)} / ${size(s.microBatchSize)} micro`;
+    },
+  },
+  {
+    key: 'vision',
+    label: 'Vision projector',
+    matters: false,
+    pick: (p) => {
+      const s = p.statusBefore;
+      if (!s) return 'n/a';
+      if (s.isVision) return 'loaded';
+      return s.visionDisabled ? 'left out' : 'none';
+    },
   },
   {
     key: 'thinking',

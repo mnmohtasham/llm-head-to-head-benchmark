@@ -59,7 +59,8 @@ test('loads one model on both machines: both bars finish and both panes match', 
   await dialog.getByLabel('Model', { exact: true }).selectOption(GEMMA);
   await dialog.getByLabel('Quant', { exact: true }).selectOption('Q4_K_M');
   await dialog.getByLabel('Context length', { exact: true }).fill('8192');
-  await expect(dialog.getByLabel('Speculative decoding', { exact: true })).toHaveValue('off');
+  await expect(dialog.getByLabel('Method', { exact: true })).toHaveValue('off');
+  await expect(dialog.getByTestId('load-source')).toContainText('Unsloth’s default settings.');
   await dialog.getByRole('button', { name: 'Load on 2 machines' }).click();
   await expect(dialog).toBeHidden();
 
@@ -79,6 +80,55 @@ test('loads one model on both machines: both bars finish and both panes match', 
     );
     await expect(machinePane.getByTestId('load-time')).toHaveText(/^\d+(\.\d)? s$/);
   }
+});
+
+test('loads with KV cache, speculative, vision and batch settings, and remembers them', async ({
+  page,
+}) => {
+  await page.goto('/#/models');
+  let dialog = await openLoadDialog(page, LINUX.name);
+  await dialog.getByLabel('Model', { exact: true }).selectOption(GEMMA);
+  await expect(dialog.getByText('This model ships a vision projector (mmproj).')).toBeVisible();
+  await dialog.getByLabel('KV cache type', { exact: true }).selectOption('q8_0');
+  await expect(dialog.getByLabel('Draft tokens per step')).toBeDisabled();
+  await dialog.getByLabel('Method', { exact: true }).selectOption('mtp');
+  await dialog.getByLabel('Draft tokens per step').fill('3');
+  await dialog.getByLabel('Load the vision projector').uncheck();
+  await dialog.getByText('Advanced', { exact: true }).click();
+  await dialog.getByLabel('Batch size', { exact: true }).fill('4096');
+  await dialog.getByRole('button', { name: 'Load on 1 machine' }).click();
+  await expect(dialog).toBeHidden();
+
+  const linuxPane = pane(page, LINUX.name);
+  await expect(linuxPane.locator('.machine-notes')).toHaveText(GEMMA, { timeout: 15_000 });
+  await expect(linuxPane.locator('dd[data-field="kv-cache"]')).toHaveText('q8_0');
+  await expect(linuxPane.locator('dd[data-field="speculative"]')).toHaveText(
+    'MTP · 3 draft tokens a step',
+  );
+  await expect(linuxPane.locator('dd[data-field="vision"]')).toHaveText('Left out at load');
+  await expect(linuxPane.locator('dd[data-field="batch"]')).toHaveText('4,096 / default micro');
+
+  // Opened again, even after a page reload, the dialog starts from that load of the model.
+  await page.reload();
+  dialog = await openLoadDialog(page, LINUX.name);
+  await expect(dialog.getByLabel('Model', { exact: true })).toHaveValue(GEMMA);
+  await expect(dialog.getByTestId('load-source')).toContainText(
+    'Settings from your last load of this model',
+  );
+  await expect(dialog.getByLabel('KV cache type', { exact: true })).toHaveValue('q8_0');
+  await expect(dialog.getByLabel('Method', { exact: true })).toHaveValue('mtp');
+  await expect(dialog.getByLabel('Draft tokens per step')).toHaveValue('3');
+  await expect(dialog.getByLabel('Load the vision projector')).not.toBeChecked();
+
+  // A model never loaded from here takes the last settings; Reset brings back Unsloth's defaults.
+  await dialog.getByLabel('Model', { exact: true }).selectOption('unsloth/Qwen3.8-8B-GGUF');
+  await expect(dialog.getByTestId('load-source')).toContainText('no earlier load here');
+  await expect(dialog.getByTestId('no-vision')).toBeVisible();
+  await expect(dialog.getByLabel('KV cache type', { exact: true })).toHaveValue('q8_0');
+  await dialog.getByRole('button', { name: 'Reset to defaults' }).click();
+  await expect(dialog.getByLabel('KV cache type', { exact: true })).toHaveValue('');
+  await expect(dialog.getByLabel('Method', { exact: true })).toHaveValue('off');
+  await expect(dialog.getByTestId('load-source')).toContainText('Unsloth’s default settings.');
 });
 
 test('skips a machine that lacks the quant, and says so before and after', async ({ page }) => {

@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { LoadedModel } from './profiles';
+import { samplePage, textTokens } from './samplePages';
 
 /** How the fake Unsloth streams. Every field can be changed through `/__mock/config`. */
 export interface StreamConfig {
@@ -40,6 +41,12 @@ export interface StreamConfig {
    * 1.9 times as long, so four requests together deliver about twice the tokens of one.
    */
   slotSlowdown: number;
+  /**
+   * The answer to write, word for word, in place of the stand-in's own words; `answerTokens` is
+   * then ignored. Null answers a request for one HTML file with a sample page and anything else
+   * with the usual words.
+   */
+  answerText: string | null;
 }
 
 export const DEFAULT_STREAM: StreamConfig = {
@@ -61,6 +68,7 @@ export const DEFAULT_STREAM: StreamConfig = {
   draftAcceptRate: null,
   speedFactors: null,
   slotSlowdown: 0.3,
+  answerText: null,
 };
 
 /**
@@ -216,6 +224,8 @@ export interface ChatDeps {
   monitor: MonitorEntry[];
   cache: PromptCache;
   slots: Slots;
+  /** Which sample page this machine writes for a coding task. */
+  page: 'tidy' | 'rough';
   /** Registers a cancel function under the request's cancel_id; returns an unregister function. */
   onCancelId: (id: string, cancel: () => void) => () => void;
 }
@@ -291,6 +301,7 @@ async function serve(
     typeof body.max_tokens === 'number' && body.max_tokens > 0 ? body.max_tokens : 1_000_000;
   const includeUsage =
     (body.stream_options as { include_usage?: unknown } | undefined)?.include_usage === true;
+  const scripted = cfg.answerText ?? samplePage(prompt, deps.page);
   const planned = [
     ...(thinking
       ? words(seed, cfg.reasoningTokens, 0).map((text) => ({
@@ -298,7 +309,9 @@ async function serve(
           text,
         }))
       : []),
-    ...words(seed, cfg.answerTokens, 1000).map((text) => ({ kind: 'content' as const, text })),
+    ...(scripted === null ? words(seed, cfg.answerTokens, 1000) : textTokens(scripted)).map(
+      (text) => ({ kind: 'content' as const, text }),
+    ),
   ];
   const tokens = planned.slice(0, maxTokens);
   const finishReason = planned.length > maxTokens ? 'length' : 'stop';

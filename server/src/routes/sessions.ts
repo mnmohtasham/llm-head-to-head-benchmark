@@ -1,5 +1,7 @@
 import {
   comparisonTable,
+  extractHtml,
+  previewDocument,
   roundTable,
   tallyVotes,
   toCsv,
@@ -15,7 +17,7 @@ import { createReadStream } from 'node:fs';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { AUDIO_UPLOAD_LIMIT, type AudioStore, CLIP_PATH } from '../audio';
-import { STREAM_HEADERS } from '../headers';
+import { PREVIEW_HEADERS, STREAM_HEADERS } from '../headers';
 import { listImageModels, readImageStatus } from '../imagegen';
 import { sseData, type LiveStreams } from '../live';
 import type { ImageStore } from '../imagestore';
@@ -268,6 +270,34 @@ export function registerSessionRoutes(
       .header('content-disposition', `attachment; filename="${fileName(view, 'md')}"`)
       .send(toMarkdown(view));
   });
+
+  /**
+   * The HTML page one run wrote, to run in a sandboxed frame beside the others: the page as the
+   * model gave it, with a small script first that reports errors and frames to the Text tab. With
+   * `?download`, the page alone, as a file.
+   */
+  app.get<{ Params: { id: string; runId: string }; Querystring: { download?: string } }>(
+    '/api/sessions/:id/preview/:runId',
+    async (request, reply) => {
+      const view = await sessions.get(request.params.id);
+      if (!view) return fail(reply, 404, 'not_found', NO_SESSION);
+      const run = [...(view.warmup ? [view.warmup] : []), ...view.rounds]
+        .flatMap((round) => round.runs)
+        .find((candidate) => candidate.id === request.params.runId);
+      const page = run ? extractHtml(run.answer) : null;
+      if (!run || !page) {
+        return fail(reply, 404, 'not_found', 'That run has no HTML page in its answer.');
+      }
+      reply.headers(PREVIEW_HEADERS);
+      if (request.query.download !== undefined) {
+        const name = `${run.machineName.replace(/[^\w.-]+/g, '-') || 'page'}-${run.id.slice(0, 8)}.html`;
+        return reply
+          .header('content-disposition', `attachment; filename="${name}"`)
+          .send(page.html);
+      }
+      return reply.send(previewDocument(page.html));
+    },
+  );
 
   app.get<IdParams>('/api/sessions/:id', async (request, reply) => {
     const view = await sessions.get(request.params.id);

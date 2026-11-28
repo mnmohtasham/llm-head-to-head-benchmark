@@ -36,6 +36,9 @@ export const SUITE_PRESET_IDS = [
   'long-32k',
   'puzzle',
   'code',
+  'island-medium',
+  'island-large',
+  'island-day-night',
   'fixed-length',
 ] as const satisfies readonly PresetId[];
 export type SuitePresetId = (typeof SUITE_PRESET_IDS)[number];

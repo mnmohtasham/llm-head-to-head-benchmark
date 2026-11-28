@@ -1,6 +1,6 @@
 # Model Duel v2: build plan
 
-Status: draft v2.23, 2026-10-21. Supersedes the v1 "Model Duel" text. Build order: ROADMAP.md.
+Status: draft v2.25, 2026-11-25. Supersedes the v1 "Model Duel" text. Build order: ROADMAP.md.
 Unsloth facts below were verified against the Unsloth Studio backend source
 (`studio/backend` in unslothai/unsloth, commit f9bffe2, 2026-09-24) and the public docs.
 Re-verify them with the probe (section 3.1) against the versions actually installed.
@@ -20,7 +20,7 @@ median or average (phase 16), in sections 5 and 6. v2.16 sends runs to a public 
 its agent (phase 19), at Mani's request. v2.19 packages the controller for Docker (phase 20), in
 sections 3 and 8, and records how far output length moves between rounds, in section 5. v2.20
 makes it ready for production and open source (phase 21): an optional password and the security
-measures in section 3, test servers that only the tests start in section 9, and no demo. v2.21 makes LLM Bench the only results service, in section 7.3. v2.22 makes headlines use the servers' own numbers and sends only runs with a standard prompt, in sections 5 and 7.3. v2.23 (phase 22) adds Ollama and OpenAI-compatible machines in section 2.9, comparing runs and a machine's history in section 7.2, benchmark suites in section 7.4, and what a review of timing, size, shutdown and security changed, in sections 3 and 8.
+measures in section 3, test servers that only the tests start in section 9, and no demo. v2.25 adds the code check, the page preview and the coding test preset (phase 24), in sections 4.1, 6 and 7. v2.21 makes LLM Bench the only results service, in section 7.3. v2.22 makes headlines use the servers' own numbers and sends only runs with a standard prompt, in sections 5 and 7.3. v2.23 (phase 22) adds Ollama and OpenAI-compatible machines in section 2.9, comparing runs and a machine's history in section 7.2, benchmark suites in section 7.4, and what a review of timing, size, shutdown and security changed, in sections 3 and 8. v2.24 (phase 23) adds Unsloth's KV cache, speculative decoding, vision and llama-server load settings, verified against the installed Unsloth Studio 2026.11.3 backend, in section 2.3, the comparisons they need in section 5, and forms that remember their settings in section 7.
 
 ## 0. Decisions so far
 
@@ -82,6 +82,35 @@ Lifecycle:
 - `POST /api/inference/load` with `{model_path, max_seq_length (0 = backend picks), gguf_variant,
   n_parallel (1..64, GGUF only), cache_type_kv, reasoning_budget, speculative_type, llama_extra_args[],
   load_request_id, force_reload}`. `model_path` is the id from `/api/models/local`.
+- More load fields, read from the `LoadRequest` model of Unsloth Studio 2026.11.3 (installed on the RTX
+  machine, `studio/backend/models/inference.py`) in phase 23. Each is optional, and a null or the default
+  keeps Unsloth's or llama.cpp's own behaviour. Unsloth ignores fields it does not know, so older versions
+  load as before. GGUF only unless noted:
+  - `spec_draft_n_max` (1..16): tokens drafted per step for MTP, DSpark or DFlash, GGUF and MLX; unset
+    means 2 on a GPU and 3 on a CPU or Mac. `spec_draft_cache_type`: the KV type of a separate draft
+    model's context (default f16). `spec_draft_model` (MLX only, a cached drafter) is not used.
+  - `mlx_kv_quant` (MLX only): `auto` (unquantized), `8`, `6`, `5`, `4`, `3`, `2`, or TurboQuant `tq-4`,
+    `tq-3.5`, `tq-3`, `tq-2`. A quantized MLX cache turns MLX speculative decoding off (`kv_quant`).
+  - `disable_vision`: load a model that has a projector (mmproj) as text-only. The offline quant listing
+    `gguf-variants` says whether the model has one (`has_vision`).
+  - `gpu_memory_mode` `auto` (Unsloth picks GPUs and caps the context to fit) or `manual`; in manual mode
+    `gpu_layers` -1 hands placement to llama.cpp's `--fit`, 0 or more pins that many layers, and
+    `n_cpu_moe` keeps that many MoE expert layers on the CPU.
+  - `n_batch` and `n_ubatch` (1..65536; llama.cpp defaults 2048 and 512), `load_mode` (`auto`, `none`,
+    `mmap`, `mlock`, `mmap+mlock`, `dio`), `ctx_checkpoints` (0..256, default 32), `cache_ram` (MiB, -1
+    for no limit, 0 off, default 8192).
+  - Not used: `tensor_parallel`, `tensor_split` and `gpu_ids` (multi-GPU), the managed vLLM and SGLang
+    engines, `chat_template_override`, `trust_remote_code`, and the experimental MLX prefill switches.
+  Status reads them back: `disable_vision`, `vision_disabled_by_user`, `mmproj_fallback_reason`
+  (`cpu_offload` keeps vision on the CPU, the others mean text-only), `spec_draft_n_max`,
+  `offloaded_layers` (what llama.cpp placed on the GPU, the only account of an auto placement),
+  `n_cpu_moe`, `mlx_kv_quant`, and `requested_n_batch`, `requested_n_ubatch`, `requested_load_mode`,
+  `requested_ctx_checkpoints`, `requested_cache_ram`, `requested_spec_draft_cache_type` and
+  `requested_llama_extra_args`, each null when the load left llama.cpp's default. A version without a
+  field leaves it out, which Model Duel keeps apart from a default. Model Duel sends only what applies to
+  the model's format and keeps the rest at the defaults in its load record; a reload (after an image race,
+  or pre-flight's "Reload with N slots") reuses Model Duel's last load of that model, or else what the
+  status shows.
   Blocks until loaded and returns `LoadResponse` with `status: loaded` or `already_loaded`, `model`,
   `is_gguf`, `context_length`, `memory_warning`. The load duration is itself a metric.
 - A load or unload that runs past 15 s answers 200 at once and pads the body with a space every 20 s.
@@ -460,7 +489,14 @@ prompt preset or custom prompt, `max_tokens`, thinking on or off plus effort, ro
 
 Presets: Short (one-line question); 8K and 32K built from a public-domain text (Mill's On Liberty from
 Project Gutenberg) with a fixed instruction, the token count confirmed from `usage.prompt_tokens` after the
-first run and displayed; a reasoning puzzle; a code task.
+first run and displayed; a reasoning puzzle; a code task; and since 2.3 one large coding task, a
+procedurally generated Three.js floating island, at two lengths (Island · medium, roughly 1,400 tokens,
+and Island · large, roughly 4,800 tokens, `shared/src/islandPrompts.ts`) to compare prompt processing on a
+medium and a long prompt for the same request. Their previews show the whole prompt. Since 2.4 a third
+text, Island · day and night (roughly 1,800 tokens), is the coding test: the medium brief plus a day mode
+and a night mode, each described closely enough to judge two answers side by side, with a Day button
+(`id="mode-day"`) and a Night button (`id="mode-night"`) that the preview can press. A preset's text never
+changes under its id; a new text gets a new id.
 
 Per-run timestamps on the controller, monotonic, relative to the moment the request is handed to the
 network, connection setup included (Unsloth closes streaming connections): `t_headers`, `t_first_token`
@@ -645,7 +681,8 @@ to 4 percent of mean power times duration, about 0.14 tokens per joule at 164 W.
     method, KV cache type, backend (GGUF or MLX) and GPU memory mode across machines, and a
     `memory_warning` blocks the run. As built, differences of model, quant, backend, context length,
     speculative method, KV cache type and GPU memory mode are warnings the user must accept with "Race
-    anyway"; a machine that cannot race, a prompt that does not fit, a memory warning and thinking asked of
+    anyway". Phase 23 adds the drafted tokens per step to the speculative comparison, and the prompt
+    batch and micro-batch sizes, which set how fast a long prompt is read; a machine that cannot race, a prompt that does not fit, a memory warning and thinking asked of
     a model that cannot think are errors.
 
 ## 6. Controller API (server to browser)
@@ -697,6 +734,9 @@ to 4 percent of mean power times duration, about 0.14 tokens per joule at 164 W.
   `build` is the id of the page build the server found at startup, from the `build.json` Vite writes next
   to the page. The page compares it with its own id and asks for a restart when they differ, because a
   server left running through a rebuild serves the new page without its new routes.
+- `GET /api/sessions/:id/preview/:runId` answers the HTML page in one run's answer, for a sandboxed frame
+  (section 7, Code check): the page as written, with a reporting script first. `?download` answers the
+  page alone as a file. 404 when the run has no page.
 - An unknown `/api/` route answers 404 `{"error": "no_route"}`. The page reads that, and the bare
   "Not found." of servers before phase 3, as a server older than the page.
 
@@ -716,6 +756,45 @@ the blind vote shows only the answers, sides shuffled per round, records `{round
 the session, and the tally counts per pair of model-and-quant labels across sessions; charts use uPlot.
 Machine setup screen: cards with base URL, API key, name, notes, a Probe button showing versions, GPU and
 engines, model dropdowns with Load buttons and load progress.
+
+Remembered settings (phase 23). The Load dialog keeps each model's last load settings and quant, and the
+last load's settings for a model never loaded, in the browser's storage (at most 40 models); it opens on
+the last model loaded. The Text tab keeps its whole form (machines, prompt and preset, Max tokens,
+thinking and effort, prefill, mode, requests at once, sampling and the plan) the same way, as it changes.
+Max tokens is kept per prompt and thinking setting, and only where the user typed one: every other
+prompt shows its default from `SUGGESTED_MAX_TOKENS` in `shared/src/presets.ts` (phase 24), sized to
+the answer the prompt asks for, so a page of code is not cut off at the 2,048 a short answer needs.
+Both have Reset to defaults. Browser storage is per browser and origin: a viewer whose storage is off or
+cleared gets the defaults, and nothing is shared between browsers. Server-side storage was not used, so
+browser tests, which share one server, cannot leak settings into each other.
+
+Code check (phase 24). Under a finished text round whose answers hold code, the Text tab shows what a
+static read of each answer finds (`shared/src/codeQuality.ts`), one column per machine. The code is the
+longest HTML document in the answer, fenced or not, or else every fenced block. Delivery asks whether a
+whole file arrived: one document, complete (closing tag, closed fence, not stopped at Max tokens),
+brackets, strings and comments that close, scripts that parse (each inline script of a page, and
+plain JavaScript blocks, read with acorn as a module or a classic script; the first syntax error is
+named with its line, and since such a script never starts, Delivery then scores zero), no placeholders (TODO, "rest of the code"), nothing loaded
+from the network beyond what the task allows. Craft asks how it is written: comments, the longest
+function (over 120 lines is a Check, over 250 a Fail), brace nesting (over 7, over 10), the longest line
+(over 160, over 400), repeated long lines (over 10%, over 25%), `var`, and leftovers (console.log and
+debugger a Check; eval and document.write a Fail). For the island presets a third part lists 19 parts of
+the brief, 21 for the coding test, and whether the code, comments left out, mentions each; a mention is
+not proof that the part works, and the page says so. Score: a Pass counts 1, a Check 0.5, a Fail 0; the
+parts weigh 40% delivery, 25% craft, 35% brief, or 60% and 40% with no brief. The score is worked out in
+the browser from the stored answer and is in no file, export or sent run.
+
+The pages run only when asked. Each is a frame with `sandbox="allow-scripts allow-pointer-lock"`, loaded
+from the preview route, whose own Content-Security-Policy repeats the sandbox (so the page has an origin
+of its own even opened in a tab, holds no cookie and cannot read the app), allows inline scripts and
+modules from jsDelivr, unpkg, esm.sh, cdnjs, jspm and Skypack, and allows no connection to anything
+else, this server included; only the app may frame it. The app's own policy is unchanged: model code
+never runs in the app's origin. The script put first in the page counts uncaught errors, failed loads,
+blocked requests, console.error and console.warn, and animation frames, and posts them to the tab once a
+second; the tab accepts messages only from its own frames and clamps every field. Day and Night post a
+message to every frame, and the script clicks `#mode-day` or `#mode-night`, or a button whose text starts
+with the word; a page with neither is named. Frames per second is this browser's, with every page sharing
+one graphics card, so it compares pages on one screen and is not a benchmark.
 
 ### 7.1 Result files
 

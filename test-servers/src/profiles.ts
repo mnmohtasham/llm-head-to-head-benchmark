@@ -26,6 +26,8 @@ export interface InventoryEntry {
   supportsReasoning: boolean;
   sizeGb: number;
   quants: InventoryQuant[];
+  /** A vision projector (mmproj) is on disk next to the weights. */
+  vision?: boolean;
 }
 
 export interface Profile {
@@ -129,6 +131,7 @@ export const PROFILES: Record<ProfileName, Profile> = {
         nLayers: 48,
         supportsReasoning: false,
         sizeGb: 7.3,
+        vision: true,
         quants: [
           { quant: 'Q4_K_M', sizeGb: 7.3, downloaded: true },
           { quant: 'Q8_0', sizeGb: 12.7, downloaded: true },
@@ -236,6 +239,7 @@ export const PROFILES: Record<ProfileName, Profile> = {
         nLayers: 48,
         supportsReasoning: false,
         sizeGb: 7.3,
+        vision: true,
         quants: [{ quant: 'Q4_K_M', sizeGb: 7.3, downloaded: true }],
       },
       {
@@ -333,7 +337,42 @@ export interface LoadedModel {
   parallelSlots: number | null;
   reasoningBudget: number;
   memoryWarning: string | null;
+  /** The phase 23 load settings, as Unsloth reports them back in its status. */
+  options: LoadOptions;
 }
+
+/** The load fields Unsloth echoes in its status, keyed by their status names. */
+export interface LoadOptions {
+  disable_vision: boolean;
+  spec_draft_n_max: number | null;
+  requested_spec_draft_cache_type: string | null;
+  mlx_kv_quant: string | null;
+  gpu_memory_mode: 'auto' | 'manual';
+  gpu_layers: number;
+  n_cpu_moe: number;
+  requested_n_batch: number | null;
+  requested_n_ubatch: number | null;
+  requested_load_mode: string | null;
+  requested_ctx_checkpoints: number | null;
+  requested_cache_ram: number | null;
+  requested_llama_extra_args: string[] | null;
+}
+
+export const DEFAULT_LOAD_OPTIONS: LoadOptions = {
+  disable_vision: false,
+  spec_draft_n_max: null,
+  requested_spec_draft_cache_type: null,
+  mlx_kv_quant: null,
+  gpu_memory_mode: 'auto',
+  gpu_layers: -1,
+  n_cpu_moe: 0,
+  requested_n_batch: null,
+  requested_n_ubatch: null,
+  requested_load_mode: null,
+  requested_ctx_checkpoints: null,
+  requested_cache_ram: null,
+  requested_llama_extra_args: null,
+};
 
 export interface PendingLoad {
   requestId: string | null;
@@ -379,6 +418,7 @@ export function initialLoaded(p: Profile): LoadedModel | null {
     parallelSlots: 1,
     reasoningBudget: -1,
     memoryWarning: null,
+    options: { ...DEFAULT_LOAD_OPTIONS },
   };
 }
 
@@ -539,8 +579,13 @@ export function statusBody(p: Profile, s: ProfileState): Record<string, unknown>
   const m = s.loaded;
   if (!m) return base;
   const gguf = m.entry.format === 'gguf';
+  const vision = gguf && m.entry.vision === true;
   return {
     ...base,
+    ...m.options,
+    is_vision: vision && !m.options.disable_vision,
+    vision_disabled_by_user: vision && m.options.disable_vision,
+    mlx_kv_quant: gguf ? null : m.options.mlx_kv_quant,
     active_model: m.entry.modelId,
     model_identifier: m.entry.loadId,
     is_gguf: gguf,
@@ -654,7 +699,7 @@ export function variantsBody(p: Profile, repoId: string): Record<string, unknown
       partial: q.partial === true,
       cleanable: false,
     })),
-    has_vision: false,
+    has_vision: entry.vision === true,
     default_variant: firstDownloadedQuant(entry),
     context_length: entry.nativeContext || null,
     resolved_locally: false,

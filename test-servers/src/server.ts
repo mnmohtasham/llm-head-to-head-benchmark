@@ -6,6 +6,7 @@ import {
   findEntry,
   healthBody,
   hardwareBody,
+  DEFAULT_LOAD_OPTIONS,
   initialLoaded,
   loadResponseBody,
   localModelsBody,
@@ -18,6 +19,7 @@ import {
   telemetryBody,
   variantsBody,
   type LoadedModel,
+  type LoadOptions,
   type ProfileName,
   type ProfileState,
 } from './profiles';
@@ -131,6 +133,38 @@ function bearerOf(request: FastifyRequest): string | null {
 }
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
+const intOrNull = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isInteger(v) ? v : null;
+
+/** The phase 23 load fields, as Unsloth applies them: GGUF fields to GGUF models, MLX to MLX. */
+function loadOptions(body: Record<string, unknown>, gguf: boolean): LoadOptions {
+  const manual = gguf && body.gpu_memory_mode === 'manual';
+  const layers = manual ? (intOrNull(body.gpu_layers) ?? -1) : -1;
+  const args = Array.isArray(body.llama_extra_args)
+    ? body.llama_extra_args.filter((a): a is string => typeof a === 'string')
+    : [];
+  return {
+    ...DEFAULT_LOAD_OPTIONS,
+    disable_vision: body.disable_vision === true,
+    spec_draft_n_max: intOrNull(body.spec_draft_n_max),
+    mlx_kv_quant: gguf ? null : text(body.mlx_kv_quant),
+    ...(gguf
+      ? {
+          requested_spec_draft_cache_type: text(body.spec_draft_cache_type),
+          gpu_memory_mode: manual ? 'manual' : 'auto',
+          gpu_layers: layers,
+          n_cpu_moe: manual && layers >= 0 ? (intOrNull(body.n_cpu_moe) ?? 0) : 0,
+          requested_n_batch: intOrNull(body.n_batch),
+          requested_n_ubatch: intOrNull(body.n_ubatch),
+          requested_load_mode: text(body.load_mode),
+          requested_ctx_checkpoints: intOrNull(body.ctx_checkpoints),
+          requested_cache_ram: intOrNull(body.cache_ram),
+          requested_llama_extra_args: args.length > 0 ? args : null,
+        }
+      : {}),
+  };
+}
+
 const int = (v: unknown, fallback: number): number =>
   typeof v === 'number' && Number.isInteger(v) ? v : fallback;
 
@@ -326,6 +360,7 @@ export async function startMockServer(options: MockOptions = {}): Promise<Runnin
       parallelSlots: gguf ? int(body.n_parallel, 1) : null,
       reasoningBudget: int(body.reasoning_budget, -1),
       memoryWarning: config.memoryWarning,
+      options: loadOptions(body, gguf),
     };
     const current = state.loaded;
     if (
@@ -337,7 +372,8 @@ export async function startMockServer(options: MockOptions = {}): Promise<Runnin
       current.speculativeType === next.speculativeType &&
       current.cacheTypeKv === next.cacheTypeKv &&
       current.parallelSlots === next.parallelSlots &&
-      current.reasoningBudget === next.reasoningBudget
+      current.reasoningBudget === next.reasoningBudget &&
+      JSON.stringify(current.options) === JSON.stringify(next.options)
     ) {
       return loadResponseBody(current, 'already_loaded');
     }
@@ -447,6 +483,7 @@ export async function startMockServer(options: MockOptions = {}): Promise<Runnin
       tokenMs: (config.stream.tokenMs ?? profile().tokenMs) * factor,
       monitor,
       cache: { prompts: cachedPrompts, keepsSeeded: profile().backend === 'mlx' },
+      page: profile().backend === 'mlx' ? ('tidy' as const) : ('rough' as const),
       slots,
       onCancelId: (id: string, cancel: () => void) => {
         cancels.set(id, cancel);

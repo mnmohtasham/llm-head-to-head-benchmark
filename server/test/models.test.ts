@@ -1,4 +1,5 @@
-import { rm } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { startMockServer, type RunningMock } from '@duel/test-servers';
 import {
   DEFAULT_LOAD_SETTINGS,
@@ -250,6 +251,190 @@ describe('loading', () => {
       state: 'loaded',
       quant: 'Q8_0',
       modelId: 'unsloth/gemma-4-12b-it-GGUF',
+    });
+  });
+
+  it('loads with the KV cache, speculative, vision and llama-server settings, and keeps them on a reload', async () => {
+    const list = (await models(linuxId)).models ?? [];
+    expect(list.find((m) => m.modelId === 'unsloth/gemma-4-12b-it-GGUF')?.hasVision).toBe(true);
+    expect(list.find((m) => m.modelId === 'unsloth/Qwen3.8-8B-GGUF')?.hasVision).toBe(false);
+
+    const settings = {
+      contextLength: 8192,
+      cacheTypeKv: 'q8_0',
+      speculativeType: 'mtp',
+      specDraftMax: 3,
+      specDraftCacheType: 'q4_0',
+      vision: false,
+      gpuMemoryMode: 'manual',
+      gpuLayers: 40,
+      cpuMoeLayers: 2,
+      batchSize: 4096,
+      microBatchSize: 1024,
+      loadMode: 'mlock',
+      contextCheckpoints: 0,
+      cacheRamMib: 2048,
+      extraArgs: ['--threads', '8'],
+    };
+    await load([linuxId], 'unsloth/gemma-4-12b-it-GGUF', 'Q4_K_M', settings);
+    const [job] = await waitForJobs([linuxId]);
+    expect(job).toMatchObject({ state: 'loaded', settings });
+    const expected = {
+      activeModel: 'unsloth/gemma-4-12b-it-GGUF',
+      contextLength: 8192,
+      cacheTypeKv: 'q8_0',
+      speculativeType: 'mtp',
+      specDraftMax: 3,
+      specDraftCacheType: 'q4_0',
+      isVision: false,
+      visionDisabled: true,
+      gpuMemoryMode: 'manual',
+      gpuLayers: 40,
+      cpuMoeLayers: 2,
+      batchSize: 4096,
+      microBatchSize: 1024,
+      loadMode: 'mlock',
+      contextCheckpoints: 0,
+      cacheRamMib: 2048,
+      extraArgs: ['--threads', '8'],
+    };
+    expect((await status(linuxId)).status).toMatchObject({ ...expected, parallelSlots: 1 });
+
+    // Pre-flight's "reload with more slots" changes the slots and nothing else.
+    const reload = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/machines/${linuxId}/reload-slots`,
+      payload: { slots: 2 },
+    });
+    expect(reload.statusCode, reload.body).toBe(202);
+    const [again] = await waitForJobs([linuxId]);
+    expect(again).toMatchObject({ state: 'loaded', settings: { ...settings, parallelSlots: 2 } });
+    expect((await status(linuxId)).status).toMatchObject({ ...expected, parallelSlots: 2 });
+  });
+
+  it('keeps only what an MLX model uses, and loads a vision model with its projector by default', async () => {
+    await load([macId], 'mlx-community/Qwen3.8-27B-4bit', null, {
+      cacheTypeKv: 'q8_0',
+      mlxKvQuant: '8',
+      batchSize: 4096,
+      vision: false,
+    });
+    const [mlxJob] = await waitForJobs([macId]);
+    expect(mlxJob?.settings).toMatchObject({
+      cacheTypeKv: null,
+      mlxKvQuant: '8',
+      batchSize: null,
+      vision: true,
+    });
+    expect((await status(macId)).status).toMatchObject({ backend: 'mlx', mlxKvQuant: '8' });
+
+    await load([linuxId], 'unsloth/gemma-4-12b-it-GGUF', 'Q4_K_M');
+    await waitForJobs([linuxId]);
+    expect((await status(linuxId)).status).toMatchObject({ isVision: true, visionDisabled: false });
+  });
+
+  it('reloads a model with the settings a 2.2 load saved, the new ones at their defaults', async () => {
+    const saved = {
+      schemaVersion: 1,
+      job: {
+        id: 'duel-old',
+        machineId: linuxId,
+        modelId: 'unsloth/Qwen3.8-27B-GGUF',
+        displayName: 'Qwen3.8-27B-GGUF',
+        format: 'gguf',
+        quant: 'Q4_K_M',
+        settings: {
+          contextLength: 32768,
+          speculativeType: 'off',
+          reasoningBudget: -1,
+          parallelSlots: 1,
+          cacheTypeKv: 'q8_0',
+          extraArgs: [],
+        },
+        state: 'loaded',
+        startedAt: '2026-10-21T10:00:00.000Z',
+        finishedAt: '2026-10-21T10:00:05.000Z',
+        durationMs: 5000,
+        progress: null,
+        alreadyLoaded: false,
+        memoryWarning: null,
+        error: null,
+      },
+    };
+    await ctx.app.close();
+    await writeFile(path.join(ctx.dataDir, 'loads', `${linuxId}.json`), JSON.stringify(saved));
+    ctx = await testApp({ dataDir: ctx.dataDir });
+    expect((await status(linuxId)).job?.settings).toEqual({
+      ...DEFAULT_LOAD_SETTINGS,
+      contextLength: 32768,
+      cacheTypeKv: 'q8_0',
+    });
+
+    const reload = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/machines/${linuxId}/reload-slots`,
+      payload: { slots: 3 },
+    });
+    expect(reload.statusCode, reload.body).toBe(202);
+    const [job] = await waitForJobs([linuxId]);
+    expect(job?.settings).toEqual({
+      ...DEFAULT_LOAD_SETTINGS,
+      contextLength: 32768,
+      cacheTypeKv: 'q8_0',
+      parallelSlots: 3,
+    });
+    expect((await status(linuxId)).status).toMatchObject({
+      cacheTypeKv: 'q8_0',
+      parallelSlots: 3,
+      contextLength: 32768,
+    });
+  });
+
+  it('reloads a model loaded outside Model Duel with the settings its status shows', async () => {
+    // Loaded in Unsloth's own app, so Model Duel has no record of the load.
+    const loaded = await fetch(`${linux.url}/api/inference/load`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${LINUX_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model_path: 'unsloth/Qwen3.8-8B-GGUF',
+        gguf_variant: 'Q4_K_M',
+        max_seq_length: 4096,
+        cache_type_kv: 'q4_0',
+        speculative_type: 'mtp',
+        spec_draft_n_max: 2,
+        gpu_memory_mode: 'manual',
+        gpu_layers: 20,
+        n_cpu_moe: 1,
+        n_batch: 1024,
+        load_mode: 'mmap',
+        llama_extra_args: ['--threads', '4'],
+      }),
+    });
+    expect(loaded.status).toBe(200);
+    await ctx.app.close();
+    await rm(path.join(ctx.dataDir, 'loads'), { recursive: true, force: true });
+    ctx = await testApp({ dataDir: ctx.dataDir });
+
+    const reload = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/machines/${linuxId}/reload-slots`,
+      payload: { slots: 2 },
+    });
+    expect(reload.statusCode, reload.body).toBe(202);
+    const [job] = await waitForJobs([linuxId]);
+    expect(job?.settings).toEqual({
+      ...DEFAULT_LOAD_SETTINGS,
+      contextLength: 4096,
+      cacheTypeKv: 'q4_0',
+      speculativeType: 'mtp',
+      specDraftMax: 2,
+      gpuMemoryMode: 'manual',
+      gpuLayers: 20,
+      cpuMoeLayers: 1,
+      batchSize: 1024,
+      loadMode: 'mmap',
+      extraArgs: ['--threads', '4'],
+      parallelSlots: 2,
     });
   });
 

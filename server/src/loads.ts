@@ -3,6 +3,7 @@ import {
   interpretLoadResponse,
   localQuantName,
   normalizeLoadProgress,
+  settingsForFormat,
   unslothLoadBody,
   type LoadJob,
   type LoadSettings,
@@ -82,9 +83,11 @@ export class LoadManager {
     machine: StoredMachine,
     model: LocalModel,
     quant: string | null,
-    settings: LoadSettings,
+    requested: LoadSettings,
   ): LoadJob {
     if (this.running.has(machine.id)) throw new Error('A load is already running on this machine.');
+    // The job keeps only what applies to this model's format, so its record says what was used.
+    const settings = settingsForFormat(requested, model.format);
     const job: LoadJob = {
       id: `duel-${randomUUID()}`,
       machineId: machine.id,

@@ -67,6 +67,7 @@ anything is sent (`409 not_standard` from Model Duel's own API).
 | --- | --- | --- |
 | Text and throughput | `short`, `puzzle`, `code`, `fixed-length` | The preset's text, from `shared/src/presets.ts`. |
 | Text and throughput | `long-8k`, `long-32k` | `null`: the opening of Mill's *On Liberty*, about 7,600 or 30,400 tokens, then a request for a five-point summary. |
+| Text and throughput | `island-medium`, `island-large`, `island-day-night` | `null`, being over 4,000 characters: the floating-island coding task (`shared/src/islandPrompts.ts`), roughly 1,400, 4,800 or 1,800 tokens. |
 | Image | `lighthouse`, `market`, `portrait` (`IMAGE_PRESETS` in `shared/src/images.ts`), with no negative prompt | The preset's prompt. |
 | Transcription | `librispeech` (the bundled 70-second clip) or `librispeech-long` (the clip repeated; `summary` gives the length) | `null`. |
 

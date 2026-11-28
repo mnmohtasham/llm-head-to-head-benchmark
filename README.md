@@ -137,7 +137,8 @@ as JSON, without the key.
 ## Load models
 
 The **Models** tab shows one pane per machine: the loaded model with its context length,
-speculative decoding, KV cache and thinking support, the last load time, and the models on disk.
+speculative decoding, KV cache, vision projector, GPU layers, slots, batch sizes and thinking
+support, the last load time, and the models on disk.
 
 - **Load on all machines** loads one model and quant everywhere. A machine that lacks that quant
   is named in the dialog and skipped.
@@ -146,6 +147,26 @@ speculative decoding, KV cache and thinking support, the last load time, and the
   download.
 - Speculative decoding is **Off** by default, so every machine decodes the same way. The other
   settings are sent explicitly too, so Unsloth's own defaults cannot differ between machines.
+- The **Load model** dialog groups Unsloth's load settings by what they change:
+  - **Context length** and **Reasoning budget**.
+  - **KV cache**: the cache type of a GGUF model (`f16`, `q8_0`, `q4_0` and the rest), or the
+    width of an MLX model's cache (8 to 2 bits, or TurboQuant). A smaller cache leaves room for
+    more context.
+  - **Speculative decoding**: the method (Off, Auto, MTP, DSpark, DFlash, n-gram, MTP + n-gram),
+    **Draft tokens per step** (1 to 16; blank keeps Unsloth's 2 on a GPU, 3 on a CPU or Mac), and
+    the KV cache type of a separate draft model.
+  - **Vision**: for a model that ships a vision projector (mmproj), whether to load it. Off loads
+    the model as text-only and frees the projector's memory. A model without a projector says so.
+  - **Advanced**: parallel slots; GPU placement (Unsloth fits the model and context, llama.cpp
+    fits the layers, or a pinned number of GPU layers with mixture-of-experts layers kept on the
+    CPU); batch and micro-batch size; load mode (mmap, mlock and the rest); context checkpoints;
+    prompt cache RAM; and extra llama-server arguments. Blank fields keep llama.cpp's default.
+  Settings a model's format does not use are not sent: llama-server's flags apply to GGUF models,
+  the cache width to MLX models.
+- **The dialog remembers your settings.** It opens with the settings of your last load of the
+  model it shows (and that model, if you loaded one before), even after a page reload; a model
+  never loaded from here takes the last load's settings. **Reset to defaults** brings back
+  Unsloth's defaults. The memory is kept in this browser.
 - A running load shows its progress and can be cancelled. **Unload** frees the memory after asking.
 - The load time is measured on the controller, from the request to Unsloth's answer. The last one
   per machine is kept in `data/loads/`.
@@ -160,17 +181,35 @@ them side by side. Pick one machine for a single run.
 2. Before you start, the form warns when the machines run different models, quants or backends,
    or when speculative decoding is on. These make a race compare more than the hardware. You can
    still start.
-3. Write the prompt and set **Max tokens**. Thinking models also offer **Thinking** on or off, and
+3. Write the prompt and set **Max tokens**, the most a model may write in one answer, thinking
+   included. Each prompt starts from its own value, higher with thinking on: Short 256 and 2,048,
+   Puzzle 1,024 and 4,096, Code 2,048 and 4,096, the three Island prompts 16,000 and 24,000 (load
+   the model with a context of 32,768 or more), 8K 512, 32K 2,048, Fixed length 512, Custom 2,048.
+   A value you type stays with that prompt and thinking setting; **Use it** under the field takes
+   the default back. Thinking models also offer **Thinking** on or off, and
    **Reasoning effort** when every picked model has the same levels. Effort starts at low where
-   offered. Sampling is fixed for now: temperature 0.6, top-p 0.95, top-k 20, min-p 0.
+   offered. Sampling starts at temperature 0.6, top-p 0.95, top-k 20, min-p 0; change it under
+   **Sampling**.
 4. Press **Start**. Every machine gets an identical request in the same instant, apart from its
    model name. **Cancel** stops all of them and tells Unsloth to stop generating.
+
+Every setting on the Text tab, from the machines and prompt to sampling and the round plan, stays
+for the next race: after a race, after visiting another tab, and after a page reload, in this
+browser. **Reset to defaults** under the plan brings back the first visit's settings and keeps the
+machines picked. Opening a past race fills the form with its settings.
 
 ### Prompts, prefill and sampling
 
 - **Prompt** offers presets. **Short** is a one-line question. **8K** and **32K** are the opening
   of Mill's *On Liberty*, about 7,600 and 30,400 tokens, followed by a request for a five-point
-  summary. **Puzzle** and **Code** are a reasoning puzzle and a small coding task. **Fixed
+  summary. **Puzzle** and **Code** are a reasoning puzzle and a small coding task. **Island ·
+  medium** and **Island · large** ask for the same big coding task, a procedurally generated
+  Three.js floating island in one HTML file, once as a detailed brief of roughly 1,400 tokens and
+  once as a full specification of roughly 4,800 tokens, so racing both shows how prompt
+  processing scales from a medium to a long prompt with the task held the same. Their answers run
+  to many thousands of tokens, so raise **Max tokens** and the context length to suit. **Island ·
+  day and night** is the coding test: the medium brief plus a day mode and a night mode, each
+  described in detail, roughly 1,800 tokens; see [Check the code](#check-the-code). **Fixed
   length** asks for an essay of at least 3,000 words, so every machine writes exactly **Max
   tokens** and output length drops out of the comparison, as long as Max tokens is shorter than
   the essay: keep it at about 2,000 or less. A machine that finishes first is flagged. With thinking
@@ -187,6 +226,40 @@ them side by side. Pick one machine for a single run.
   length**, or run more rounds.
 - **Sampling** holds temperature, top-p, top-k, min-p, repetition penalty and seed. Every field
   goes to every machine, so server defaults can never differ.
+
+### Check the code
+
+When the answers of a finished round hold code, **Code check** appears under the panes, one column
+per machine:
+
+- **Score**, out of 100, from the parts below. A Pass counts in full, a Check for half, a Fail for
+  nothing.
+- **Delivery**: did a whole file arrive that can run as it is. One HTML document (or code in a code
+  block), complete and not cut off at Max tokens, every bracket, string and comment closed, a
+  script the browser can read (one syntax error, such as a name declared twice, stops the whole
+  script and leaves the page empty: the check names the line, and Delivery then counts as zero), no
+  placeholder such as a TODO or "rest of the code", and nothing loaded from the network that the
+  task does not allow.
+- **Craft**: comments, the length of the longest function, how deep braces nest, the longest line,
+  repeated lines, `var`, and leftovers such as console.log.
+- **Brief**, for the island presets: which parts of the task the code mentions, 21 for the coding
+  test. A mention is not proof that the part works.
+
+The check reads the code and never runs it, so it cannot say whether the program works. For an
+answer that is an HTML page, **Run the pages** does: each page runs beside the others with its
+errors, warnings and frames per second under it, and **Day** and **Night** press every page's own
+button at once, so you compare the same moment on every page. **Open alone** (errors show in a box at the bottom of that tab) shows one page in a
+tab, and **Save .html** downloads it as the model wrote it.
+
+A page runs in a sandbox of its own. It cannot read Model Duel, holds no cookie, and can reach
+neither this server nor any other; it may only load scripts from the public module CDNs (jsDelivr,
+unpkg, esm.sh, cdnjs, jspm, Skypack), which a Three.js page needs, so the island pages need the
+internet. Anything else a page tries to load is blocked and listed as an error. The pages share
+one graphics card while they run together, so frames per second compares pages on your screen and
+is not a measurement of the machine that wrote them.
+
+The score is worked out from the stored answer whenever you open a race; it is not in the result
+file, the exports or a run sent to a results service.
 
 ### Throughput mode
 
@@ -232,8 +305,8 @@ prompt with its own tokenizer.
   short of memory for it; a prompt and Max tokens that do not fit a machine's context; thinking
   asked of a model that cannot think.
 - **Warnings** mean the race compares more than the hardware: different models, quants,
-  backends, context lengths, speculative decoding, KV cache types or GPU memory modes. Tick
-  **Race anyway** to start regardless.
+  backends, context lengths, speculative decoding (including draft tokens per step), KV cache
+  types, GPU memory modes or prompt batch sizes. Tick **Race anyway** to start regardless.
 - If Unsloth still cuts a prompt to fit, the race stops and says so.
 
 ### Rounds
@@ -290,7 +363,8 @@ When the race ends:
   the run hit **Max tokens**, the thinking ended up in the answer, speculative decoding was on, or
   part of the prompt came from Unsloth's prompt cache.
 - **Setup** lists what each machine ran: model, quant, backend, context, speculative decoding,
-  KV cache, thinking, versions and GPU. Differences that change the comparison are marked.
+  KV cache, prompt batch, vision projector, thinking, versions and GPU. Differences that change the
+  comparison are marked.
 
 ### Which numbers count
 
@@ -612,7 +686,7 @@ in one table at the end.
 
 1. Tick the machines. Every race of the suite runs on all of them.
 2. Pick one or more **Prompts**. A suite takes the standard prompts only (Short, 8K, 32K, Puzzle,
-   Code, Fixed length), so every race compares with the others and with LLM Bench.
+   Code, Island · medium, Island · large, Fixed length), so every race compares with the others and with LLM Bench.
 3. Pick one or more **Thinking** settings: **Off**, **On** at the model's own effort, or **On** at
    an effort level, such as **On, low**, where every picked model offers the same levels.
 4. Give one or more **Max tokens** values, separated by commas: `512, 2048`.
@@ -814,7 +888,10 @@ the full picture and how to report a vulnerability.
   name. Requests that change anything are refused when a browser says another site made them.
   Every answer carries a strict Content-Security-Policy, and no other site can frame the page.
 - **Untrusted answers.** What machines, providers and the results service send is read with size
-  limits and never shown as HTML. A stream larger than any real answer is stopped, and a race keeps
+  limits and never shown as HTML in the app's own page. A page a model wrote runs only when you
+  press **Run the pages**, in a sandboxed frame with an origin of its own: it cannot read the app
+  or its cookie, cannot reach this server, and may load scripts only from the public module CDNs
+  (see [Check the code](#check-the-code)). A stream larger than any real answer is stopped, and a race keeps
   at most about 64 MB of raw token events, so no machine can make a race too large to save. A key a
   server echoes back is masked before the page sees it. CSV exports cannot carry spreadsheet
   formulas, and Markdown exports carry no HTML or links from machines, bare addresses included.

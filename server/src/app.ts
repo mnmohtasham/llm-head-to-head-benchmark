@@ -150,7 +150,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   });
 
   app.addHook('onSend', async (request, reply, payload) => {
-    for (const [name, value] of Object.entries(SECURITY_HEADERS)) reply.header(name, value);
+    // A route that set a header of its own keeps it: the preview of a model's page has its own policy.
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+      if (!reply.hasHeader(name)) reply.header(name, value);
+    }
     // Answers hold machines, runs and settings: no cache keeps a copy, unless the route said how
     // long its answer keeps (the race images and the bundled clip, which never change).
     if (request.url.startsWith('/api/') && !reply.hasHeader('cache-control')) {

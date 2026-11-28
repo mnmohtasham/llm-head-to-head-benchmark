@@ -31,11 +31,20 @@ It protects against:
 - **Keys going astray**: keys never reach the browser, the logs, result files or exports, even
   when a server echoes them back, and a saved key goes only to the address it was saved with.
 - **Hostile or broken servers**: answers from machines, providers and the results service are read
-  with size limits, never rendered as HTML, and kept out of spreadsheet formulas and Markdown
-  markup and links in exports. A race keeps a bounded amount of raw events, so a server that
-  streams without end cannot make a race too large to save.
+  with size limits, never rendered as HTML in the app's own page, and kept out of spreadsheet
+  formulas and Markdown markup and links in exports. A race keeps a bounded amount of raw events,
+  so a server that streams without end cannot make a race too large to save.
+- **Code a model wrote**: an HTML page in an answer runs only when you press **Run the pages**,
+  and then as a stranger. Its frame is sandboxed and the page is served with a
+  Content-Security-Policy of its own that repeats the sandbox, so it has an origin of its own even
+  when opened in a tab: it cannot read the app, holds no cookie, cannot navigate or open windows,
+  and can connect to nothing but the public module CDNs it may load scripts from. The app accepts
+  messages only from its own frames and treats every field as untrusted.
 
 It does not protect against:
+
+- **What a model's page does inside its sandbox.** It can use your processor and graphics card
+  until you press **Stop**, and it can load any script the public module CDNs serve.
 
 - **Someone who can read your network traffic.** The app and the local servers speak plain HTTP on
   your network, so passwords and API keys can be read in transit there. For access from outside,

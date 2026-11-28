@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   MACHINE_COLORS,
   MACHINE_SERVERS,
+  normalizeLoadSettings,
   type CloudConfig,
   type MachineServer,
   type LoadJob,
@@ -192,7 +193,9 @@ export class MachineStore {
   private async readLoad(id: string): Promise<LoadJob | null> {
     try {
       const saved = JSON.parse(await readFile(this.loadFile(id), 'utf8')) as { job?: LoadJob };
-      return saved.job ?? null;
+      if (!saved.job) return null;
+      // A load saved by an earlier version lacks the newer settings; reloads need every one.
+      return { ...saved.job, settings: normalizeLoadSettings(saved.job.settings) };
     } catch {
       return null;
     }

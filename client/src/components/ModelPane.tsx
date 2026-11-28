@@ -239,15 +239,46 @@ function StatusDetails({ status }: { status: ModelStatus }) {
         SPECULATIVE_LABELS[status.speculativeType as keyof typeof SPECULATIVE_LABELS] ??
           status.speculativeType,
         status.specDrafterKind ? `${status.specDrafterKind} drafter` : null,
+        status.specDraftMax ? `${status.specDraftMax} draft tokens a step` : null,
+        status.specDraftCacheType ? `draft KV ${status.specDraftCacheType}` : null,
         status.specFallbackReason ? `fell back: ${status.specFallbackReason}` : null,
       ]
         .filter(Boolean)
         .join(' · ')
     : 'n/a';
-  const gpuLayers =
-    status.gpuMemoryMode === 'manual' && status.gpuLayers !== null && status.gpuLayers >= 0
-      ? `${status.gpuLayers}${status.totalLayers ? ` of ${status.totalLayers}` : ''}`
-      : 'Auto, fitted by Unsloth';
+  const of = status.totalLayers ? ` of ${status.totalLayers}` : '';
+  const pinned =
+    status.gpuMemoryMode === 'manual' && status.gpuLayers !== null && status.gpuLayers >= 0;
+  const placed =
+    typeof status.offloadedLayers === 'number' ? `, ${status.offloadedLayers}${of} on the GPU` : '';
+  const gpuLayers = pinned
+    ? `${status.gpuLayers}${of} pinned${status.cpuMoeLayers ? `, ${status.cpuMoeLayers} MoE layers on the CPU` : ''}`
+    : status.gpuMemoryMode === 'manual'
+      ? `Fitted by llama.cpp${placed}`
+      : `Auto, fitted by Unsloth${placed}`;
+  const optional = (value: number | null | undefined, unit = '') =>
+    typeof value === 'number' ? `${value.toLocaleString('en-US')}${unit}` : 'default';
+  const vision = status.isVision
+    ? `Loaded${status.mmprojFallbackReason === 'cpu_offload' ? ', on the CPU' : ''}`
+    : status.visionDisabled
+      ? 'Left out at load'
+      : status.mmprojFallbackReason
+        ? `Text-only: ${status.mmprojFallbackReason.replace(/_/g, ' ')}`
+        : 'None';
+  // Unsloth versions before these fields leave them out; only a GGUF load reports them.
+  const llamaRows: Array<[string, string, string]> =
+    status.backend === 'gguf' && status.batchSize !== undefined
+      ? [
+          [
+            'batch',
+            'Batch',
+            `${optional(status.batchSize)} / ${optional(status.microBatchSize)} micro`,
+          ],
+          ['load-mode', 'Load mode', status.loadMode ?? 'default'],
+          ['checkpoints', 'Checkpoints', optional(status.contextCheckpoints)],
+          ['cache-ram', 'Prompt cache', optional(status.cacheRamMib, ' MiB')],
+        ]
+      : [];
   const thinking = status.supportsReasoning
     ? `${status.reasoningAlwaysOn ? 'Always on' : 'Supported'}${status.reasoningBudget !== null && status.reasoningBudget >= 0 ? `, budget ${formatTokens(status.reasoningBudget)}` : ''}`
     : 'Not supported';
@@ -269,10 +300,17 @@ function StatusDetails({ status }: { status: ModelStatus }) {
     [
       'kv-cache',
       'KV cache',
-      status.cacheTypeKv ?? (status.mlxKvBits ? `${status.mlxKvBits}-bit` : 'Unsloth default'),
+      status.cacheTypeKv ??
+        (status.mlxKvQuant && status.mlxKvQuant !== 'auto'
+          ? `MLX ${status.mlxKvQuant}`
+          : status.mlxKvBits
+            ? `${status.mlxKvBits}-bit`
+            : 'Unsloth default'),
     ],
+    ['vision', 'Vision', vision],
     ['gpu-layers', 'GPU layers', gpuLayers],
     ['slots', 'Slots', status.parallelSlots !== null ? String(status.parallelSlots) : 'n/a'],
+    ...llamaRows,
     ['thinking', 'Thinking', thinking],
   ];
   return (

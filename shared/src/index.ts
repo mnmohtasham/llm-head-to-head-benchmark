@@ -1,5 +1,6 @@
 export * from './blind';
 export * from './chat';
+export * from './codeQuality';
 export * from './cloud';
 export * from './engines';
 export * from './compare';
@@ -13,6 +14,7 @@ export * from './machines';
 export * from './models';
 export * from './preflight';
 export * from './presets';
+export * from './islandPrompts';
 export * from './probe';
 export * from './report';
 export * from './result';
