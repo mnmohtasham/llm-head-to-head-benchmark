@@ -18,14 +18,15 @@ export function codeBlocks(answer: string): CodeBlock[] {
   const blocks: CodeBlock[] = [];
   let open: { fence: string; lang: string; lines: string[] } | null = null;
   for (const line of answer.split('\n')) {
-    const fence = /^ {0,3}(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/.exec(line.replace(/\r$/, ''));
+    // An opening fence may say more than a language: ```js title="a.js", ```html:index.html.
+    const fence = /^ {0,3}(`{3,}|~{3,})[ \t]*([\w+#-]*)([^`]*)$/.exec(line.replace(/\r$/, ''));
     if (!open) {
       if (fence)
         open = { fence: fence[1] ?? '```', lang: (fence[2] ?? '').toLowerCase(), lines: [] };
       continue;
     }
-    // A fence closes on the same character, at least as long, with no language tag.
-    if (fence && !fence[2] && (fence[1] ?? '').startsWith(open.fence)) {
+    // A fence closes on the same character, at least as long, with nothing after it.
+    if (fence && !fence[2] && !(fence[3] ?? '').trim() && (fence[1] ?? '').startsWith(open.fence)) {
       blocks.push({ lang: open.lang, code: open.lines.join('\n'), closed: true });
       open = null;
       continue;
@@ -219,7 +220,8 @@ export function scanJs(code: string): JsScan {
       const before = lastCode();
       const regex =
         before.char === '' ||
-        '(,=:[!&|?{};+-*%<>~^'.includes(before.char) ||
+        // Not after < or >: there a slash is far more often a closing tag or a division.
+        '(,=:[!&|?{};+-*%~^'.includes(before.char) ||
         REGEX_AFTER_WORD.has(before.word);
       out.push('/');
       i += 1;
@@ -289,8 +291,18 @@ interface Shape {
   maxDepth: number;
 }
 
-const FUNCTION_OPEN =
-  /(?:\bfunction\b\s*\*?\s*[\w$]*\s*\([^()]*(?:\([^()]*\)[^()]*)*\)\s*\{|=>\s*\{|^[ \t]*(?:(?:async|static|get|set)\s+)*\*?\s*(?!(?:if|for|while|switch|catch|with|function|return)\b)[\w$#]+\s*\([^()]*(?:\([^()]*\)[^()]*)*\)\s*\{)/gm;
+// Blanks are matched within a line and never by two runs side by side, and the arguments are
+// bounded: on a page of blank lines or one long comment an open-ended pattern takes seconds.
+const ARGS = String.raw`\([^()]{0,2000}(?:\([^()]{0,2000}\)[^()]{0,2000}){0,20}\)`;
+const TO_BRACE = String.raw`[ \t]*(?:\n[ \t]*)?\{`;
+const FUNCTION_OPEN = new RegExp(
+  [
+    String.raw`\bfunction\b(?:[ \t]*\*)?[ \t]*[\w$]*[ \t]*${ARGS}${TO_BRACE}`,
+    String.raw`=>${TO_BRACE}`,
+    String.raw`^[ \t]*(?:(?:async|static|get|set)[ \t]+)*\*?(?!(?:if|for|while|switch|catch|with|function|return)\b)[\w$#]+[ \t]*${ARGS}${TO_BRACE}`,
+  ].join('|'),
+  'gm',
+);
 
 /** Counts functions, the longest one in lines, and the deepest nesting of braces, in masked code. */
 function shapeOf(masked: string): Shape {
@@ -364,16 +376,37 @@ export interface CodeReport {
 
 /** Phrases a model leaves where code should be. */
 const PLACEHOLDER =
-  /\bTODO\b|\bFIXME\b|\bXXX\b|simplified for brevity|omitted for brevity|for brevity|rest of (?:the |your )?(?:code|implementation|logic|file)|add more here|implement(?:ation)? (?:this|here|later|goes here)|your code here|same as (?:before|above)|(?:\/\/|\/\*|<!--|#)\s*\.\.\.|\.\.\.\s*(?:existing|rest|remaining|other|more)\b/i;
+  /(?:\/\/|\/\*|<!--|#|^\s*\*)[^\n]*\b(?:TODO|FIXME|XXX)\b|simplified for brevity|omitted for brevity|for brevity|rest of (?:the |your )?(?:code|implementation|logic|file)|add more here|implement(?:ation)? (?:this|here|later|goes here)|your code here|same as (?:before|above)|(?:\/\/|\/\*|<!--|#)\s*\.\.\.|\.\.\.\s*(?:existing|remaining|rest of|other|more)\s+(?:the\s+)?(?:code|logic|implementation|functions?|methods?|styles?|markup)\b/i;
 
-/** Every address a page loads from the network. */
+const URL_HERE = String.raw`((?:https?:)?\/\/[^\s"'\`()<>]+)`;
+/** Where an address is fetched from; a link to click or an address in a comment is not a load. */
+const LOADS: readonly RegExp[] = [
+  new RegExp(String.raw`\bsrc(?:set)?\s*=\s*["']?\s*${URL_HERE}`, 'gi'),
+  new RegExp(String.raw`<link\b[^>]*?\bhref\s*=\s*["']?\s*${URL_HERE}`, 'gi'),
+  new RegExp(String.raw`\b(?:from|import)\s*\(?\s*["'\`]${URL_HERE}`, 'gi'),
+  new RegExp(String.raw`\burl\(\s*["']?${URL_HERE}`, 'gi'),
+  new RegExp(
+    String.raw`\b(?:fetch|importScripts|Worker|load|loadAsync|open|EventSource|WebSocket)\s*\(\s*(?:["'][A-Z]+["']\s*,\s*)?["'\`]${URL_HERE}`,
+    'gi',
+  ),
+];
+
+/** Every address a page loads from the network, comments left out. */
 export function externalUrls(html: string): string[] {
+  const text = withoutComments(html);
   const found = new Set<string>();
-  for (const match of html.matchAll(/["'(]\s*((?:https?:)?\/\/[^\s"'()<>]+)/gi)) {
-    const url = match[1] ?? '';
+  const add = (url: string) => {
     // A namespace is an address that is never fetched.
-    if (/^https?:\/\/www\.w3\.org\//i.test(url)) continue;
-    found.add(url);
+    if (!/^https?:\/\/www\.w3\.org\//i.test(url)) found.add(url);
+  };
+  for (const pattern of LOADS) {
+    for (const match of text.matchAll(pattern)) add(match[1] ?? '');
+  }
+  // Every address in an import map is one the page may load.
+  for (const map of text.matchAll(/<script\b[^>]*importmap[^>]*>([\s\S]*?)(?:<\/script\s*>|$)/gi)) {
+    for (const match of (map[1] ?? '').matchAll(new RegExp(String.raw`["']${URL_HERE}`, 'gi'))) {
+      add(match[1] ?? '');
+    }
   }
   return [...found];
 }
@@ -408,7 +441,9 @@ const has =
  */
 const ISLAND_TASK: Task = {
   id: 'island',
-  allowed: /three@0\.160\.\d+\//,
+  // From a CDN the preview allows, not from any address with the version in its path.
+  allowed:
+    /^(?:https?:)?\/\/(?:cdn\.jsdelivr\.net|unpkg\.com|esm\.sh|cdnjs\.cloudflare\.com|ga\.jspm\.io|cdn\.skypack\.dev)\/[^?#]*three@0\.160\.\d+(?:\/|$)/i,
   allowedText: 'Three.js 0.160',
   brief: [
     {
@@ -695,17 +730,6 @@ export function checkCode(answer: string, options: CheckOptions = {}): CodeRepor
           ? 'The document runs to its closing </html>.'
           : 'Every code block is closed.',
   );
-  if (scan) {
-    add(
-      'delivery',
-      'balanced',
-      'Brackets match',
-      scan.unbalanced ? 'fail' : 'pass',
-      scan.unbalanced
-        ? `In the script, ${scan.unbalanced}.`
-        : 'Every bracket, string and comment in the script closes.',
-    );
-  }
   // Only plain JavaScript is read: the parser knows no TypeScript or JSX.
   const plainJs = language !== null && ['js', 'javascript', 'mjs', 'cjs'].includes(language);
   const faults = page
@@ -716,6 +740,21 @@ export function checkCode(answer: string, options: CheckOptions = {}): CodeRepor
           return fault ? [fault] : [];
         })
       : null;
+  // The scanner guesses where a regular expression starts and knows no JSX. Where the parser read
+  // the script to its end, the brackets match whatever the scanner made of it; JSX is not judged.
+  const jsx = language === 'jsx' || language === 'tsx';
+  const unbalanced = faults?.length === 0 || jsx ? null : (scan?.unbalanced ?? null);
+  if (scan && !jsx) {
+    add(
+      'delivery',
+      'balanced',
+      'Brackets match',
+      unbalanced ? 'fail' : 'pass',
+      unbalanced
+        ? `In the script, ${unbalanced}.`
+        : 'Every bracket, string and comment in the script closes.',
+    );
+  }
   if (faults) {
     add(
       'delivery',

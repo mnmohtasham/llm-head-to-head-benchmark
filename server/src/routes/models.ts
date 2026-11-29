@@ -154,6 +154,11 @@ export function registerModelRoutes(
         const availability = availabilityOf(view.models, modelId, quant);
         if (availability.state !== 'ready' || !availability.model)
           return skip(availability.message);
+        // Reading the model list took a moment: another load or a race may have started since.
+        if (loads.isActive(machineId)) return skip('A load is already running on this machine.');
+        if (isRacing(machineId)) {
+          return skip('A race is running on this machine. Load the model after it finishes.');
+        }
         const job = loads.start(machine, availability.model, quant, settings);
         catalog.invalidate(machineId);
         return { machineId, started: true, job, reason: null };

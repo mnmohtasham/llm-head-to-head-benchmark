@@ -55,3 +55,10 @@ export async function readTextStart(body: Body, limit = MAX_ERROR_BYTES): Promis
   }
   return Buffer.concat(chunks).toString('utf8');
 }
+
+/**
+ * How much of an event stream may wait unsent before the stream is closed. A reader that stopped
+ * reading without closing, a sleeping laptop or a stalled proxy, would otherwise have every later
+ * message kept in memory for it. The page opens the stream again and starts from a snapshot.
+ */
+export const STREAM_BACKLOG_BYTES = 16 * 1024 * 1024;

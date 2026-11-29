@@ -31,6 +31,8 @@ export interface AuthOptions {
   password?: string | null;
   /** Tests move the clock. */
   now?: () => number;
+  /** Called after a sign-out, to end what the session had open. */
+  onSignOut?: () => void;
 }
 
 const sign = (key: Buffer, text: string) => createHmac('sha256', key).update(text).digest();
@@ -109,7 +111,16 @@ class AuthFile {
     await this.save();
   }
 
+  /** One save after another: two that overlap could land in either order and undo a sign-out. */
+  private saving: Promise<void> = Promise.resolve();
+
   private save(): Promise<void> {
+    const next = this.saving.then(() => this.write());
+    this.saving = next.catch(() => undefined);
+    return next;
+  }
+
+  private write(): Promise<void> {
     return writeFileAtomic(
       this.file,
       `${JSON.stringify(
@@ -248,6 +259,9 @@ export async function registerAuth(
   app.post('/api/logout', async (request, reply) => {
     const session = sessionFor(request);
     if (session) await auth.revoke(session.id, session.until, now());
+    // Streams opened with the session would go on sending; the page of a session still signed
+    // in opens its own again.
+    if (session) options.onSignOut?.();
     return reply
       .header('set-cookie', cookie(request, '', 0))
       .send({ required: true, signedIn: false });

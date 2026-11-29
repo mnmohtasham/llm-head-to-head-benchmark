@@ -227,6 +227,49 @@ machines picked. Opening a past race fills the form with its settings.
 - **Sampling** holds temperature, top-p, top-k, min-p, repetition penalty and seed. Every field
   goes to every machine, so server defaults can never differ.
 
+### Standard tests
+
+A number means something only next to another number measured the same way. Tools that measure
+language models differ in what they call a token per second and in the prompt behind it, so Model
+Duel fixes both: a **standard test** is one of the standard prompts under its standard conditions
+(version 1).
+
+| Prompt | Max tokens, thinking off | Max tokens, thinking on | What it shows |
+| --- | --- | --- | --- |
+| Short | 256 | 2,048 | the wait for a short answer |
+| Puzzle | 1,024 | 4,096 | reasoning |
+| Code | 2,048 | 4,096 | a small function with tests |
+| 8K | 512 | 512 | reading a long prompt; needs a context of 8,192 |
+| 32K | 2,048 | 2,048 | reading a very long prompt; needs a context of 32,768 |
+| Island · medium, large, day and night | 16,000 | 24,000 | a whole page of code; needs a context of 32,768 |
+| Fixed length | 512 | 512 | the machine alone: every machine writes the same number of tokens |
+
+The other conditions are the same for every prompt: the default sampling (temperature 0.6, top-p
+0.95, top-k 20, min-p 0, seed 42), **Cold** prefill, a **Warm-up**, and at least **3 rounds**.
+Thinking, the reasoning effort, the mode and the order of the machines are settings of a test, so
+"Short, thinking on" and "Short, thinking off" are two standard tests, not one test and a deviation.
+
+Under the scoreboard of a finished text race a line says **Standard test**, or names what differs:
+"Not a standard test: Max tokens 300, where the standard is 256; warm prefill." The **Results** tab
+has a **Standard test** column and filter, off until you pick it under **Columns**. Compare a
+machine with another, or with itself last month, on standard runs of the same prompt and thinking
+setting. Races from before this version are judged the same way, from what they were asked for.
+
+How Model Duel's numbers map to the names other tools use:
+
+| Model Duel | Elsewhere | Measured as |
+| --- | --- | --- |
+| Time to first token | TTFT | request sent to the first token of any kind |
+| First answer word | time to first answer token | request sent to the first token that is not thinking |
+| Decode speed | 1 ÷ inter-token latency (ITL), also time per output token (TPOT) as GenAI-Perf counts it | (tokens − 1) ÷ (last token − first token), so the wait for the first token is left out |
+| End-to-end speed | output speed (Artificial Analysis), per-user tokens per second | output tokens, thinking included, ÷ the whole request |
+| Prompt processing | prompt eval, `pp` in llama-bench | the server's own prompt tokens per second |
+| Throughput (throughput mode) | system tokens per second | every request's output tokens ÷ first request sent to last one done |
+
+Each cell of the comparison shows its rounds' range, standard deviation and, as **±%**, the
+standard deviation as a share of the average. A metric whose rounds vary by more than 5 percent is
+marked **noisy**: run more rounds, or look for something else using the machine.
+
 ### Check the code
 
 When the answers of a finished round hold code, **Code check** appears under the panes, one column
@@ -332,7 +375,8 @@ One race is noisy, so a race runs several rounds and sums them up by their media
 
 The **Comparison** table shows the medians or averages, with the range and standard deviation
 under each. A machine wins a row only when its median (or average) is more than 10 percent better,
-or its range does not overlap the runner-up's; otherwise the row says **Tie**. Failed rounds and the warm-up never
+or, once both machines have 5 rounds or more, its range does not overlap the runner-up's (with
+fewer rounds, two equal machines' ranges miss each other by chance too often); otherwise the row says **Tie**. Failed rounds and the warm-up never
 count. The **Rounds** table has a row per round with each machine's first word, speed and round
 trip, and flags a round when this computer was too busy, when many chunks arrived together, or when
 a machine failed. Pick a row to see that round in the panes.
@@ -686,10 +730,16 @@ in one table at the end.
 
 1. Tick the machines. Every race of the suite runs on all of them.
 2. Pick one or more **Prompts**. A suite takes the standard prompts only (Short, 8K, 32K, Puzzle,
-   Code, Island · medium, Island · large, Fixed length), so every race compares with the others and with LLM Bench.
+   Code, Island · medium, Island · large, Island · day and night, Fixed length), so every race
+   compares with the others and with LLM Bench. A **standard suite** fills the form in one click:
+   **Quick** (Short and Fixed length, thinking off), **Speed** (Fixed length and 8K, thinking off:
+   the machine, not the model), **Coding** (Code and Island · day and night, thinking off and on)
+   and **Full** (every standard prompt, thinking off). Change anything afterwards.
 3. Pick one or more **Thinking** settings: **Off**, **On** at the model's own effort, or **On** at
    an effort level, such as **On, low**, where every picked model offers the same levels.
-4. Give one or more **Max tokens** values, separated by commas: `512, 2048`.
+4. Leave **Max tokens** on **Standard**, and every race takes the value that suits its prompt
+   and thinking setting (see [Standard tests](#standard-tests)), or pick **Your own** and give one
+   or more values, separated by commas: `512, 2048`; every prompt is then raced at each.
 5. Set what every race shares: **Mode** (latency, or throughput with **Requests at once**),
    **Prefill**, **Rounds**, **Sum up rounds by**, **Warm-up**, **Pause between rounds** and
    **Order**. Sampling is the default: temperature 0.6, top-p 0.95, top-k 20, min-p 0.
@@ -699,6 +749,13 @@ in one table at the end.
    **Text** tab, and the table filling in as races end.
 
 Each race goes through pre-flight first, exactly as from the Text tab.
+
+When a suite ends with two or more machines, a **Suite index** sums it up: one percentage per
+machine and headline number. In each race a machine's number is set against the best machine's in
+that race, and the index is the geometric mean of those ratios, so 100% means best in every race
+and 50% means half as good on the whole. The geometric mean ranks machines the same whichever one
+is taken as the reference, and keeps a long prompt's large numbers from outweighing a short one's.
+A race counts for a number only when every machine has it. **Download index CSV** saves it.
 
 - A race pre-flight refuses, such as a prompt and Max tokens that do not fit a machine's context,
   is **skipped**, with pre-flight's reasons under the table, and the suite goes on.

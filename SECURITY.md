@@ -21,7 +21,7 @@ It protects against:
 - **Other devices on your network**, once you set `DUEL_PASSWORD`: every route but the health
   check needs a signed session cookie, and repeated wrong passwords are slowed down, per address
   (an IPv6 /64 counts as one) and across all addresses. Signing out ends that session wherever its
-  cookie is. Without a password, keep the app on this computer only, which is the default for both
+  cookie is, and the event streams open at that moment. Without a password, keep the app on this computer only, which is the default for both
   `npm start` and Docker; on Linux, Docker Engine 28 or newer, since older versions let devices on
   the same network segment reach a container's own address.
 - **Web pages you visit**: requests addressed to unknown host names are refused (DNS rebinding),

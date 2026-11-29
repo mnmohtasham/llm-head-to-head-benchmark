@@ -681,7 +681,7 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
                   <p className="field-hint">These models do not think.</p>
                 )}
               </div>
-              {effortLevels.length > 0 && thinking && canThink ? (
+              {effortLevels.length > 0 && thinks ? (
                 <div className="field">
                   <label htmlFor="run-effort">Reasoning effort</label>
                   <select
@@ -822,7 +822,7 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
                 Reset to defaults
               </button>
             </div>
-            {thinking && canThink ? (
+            {thinks ? (
               <p className="field-hint">
                 Max tokens includes the thinking. If a model thinks until the limit, it never
                 answers; lower the effort or raise the limit.

@@ -24,10 +24,13 @@ import {
 import {
   centre,
   GATE_RATIO,
+  NOISY_CV,
+  RANGE_MIN_ROUNDS,
   runsOf,
   sessionStats,
   statisticOf,
   statisticWord,
+  variation,
   type StatRow,
   type Summary,
   type Verdict,
@@ -68,7 +71,9 @@ export interface TableModel {
 function spread(summary: Summary, unit: MetricUnit): string | null {
   if (summary.n < 2 || summary.min === null || summary.max === null) return null;
   const sd = summary.stdev === null ? '' : ` · sd ${formatValue(summary.stdev, unit)}`;
-  return `${formatValue(summary.min, unit)} to ${formatValue(summary.max, unit)}${sd}`;
+  const cv = variation(summary);
+  const noisy = cv === null ? '' : ` · ±${(cv * 100).toFixed(1)}%${cv > NOISY_CV ? ' noisy' : ''}`;
+  return `${formatValue(summary.min, unit)} to ${formatValue(summary.max, unit)}${sd}${noisy}`;
 }
 
 function textValues(session: SessionView, machineId: string, key: string): string {
@@ -870,7 +875,7 @@ export function toMarkdown(session: SessionView): string {
     '## How to read this',
     '',
     '- Rows marked "server" or "Unsloth" are what the machine\'s own server measured, without the network. The other times are measured by Model Duel from the moment a request left it, so they include the network and the request\'s handling.',
-    `- A machine wins a row only when its ${statisticWord(statisticOf(plan))} is more than ${Math.round((GATE_RATIO - 1) * 100)} percent better than the runner-up's, or its round-to-round range does not overlap the runner-up's. Otherwise the row is a tie. Failed rounds and the warm-up never count.`,
+    `- A machine wins a row only when its ${statisticWord(statisticOf(plan))} is more than ${Math.round((GATE_RATIO - 1) * 100)} percent better than the runner-up's, or both ran at least ${RANGE_MIN_ROUNDS} rounds and its round-to-round range does not overlap the runner-up's. Otherwise the row is a tie. Failed rounds and the warm-up never count.`,
     metricKind(session) === 'throughput'
       ? '- Ratio headlines cover aggregate output speed, time to first token under load and tokens per joule, for the same number of requests at once on every machine.'
       : session.workload === 'image'

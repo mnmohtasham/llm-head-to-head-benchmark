@@ -43,6 +43,8 @@ export function CloudDialog({ machine, usedColors, onSubmit, onClose }: Props) {
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
   const info = CLOUD_INFO[provider];
+  /** Opened by hand, the address stays open while it is typed and cleared. */
+  const [addressOpen, setAddressOpen] = useState(false);
   const [address, setAddress] = useState(
     machine && machine.baseUrl !== info.baseUrl ? machine.baseUrl : '',
   );
@@ -201,7 +203,11 @@ export function CloudDialog({ machine, usedColors, onSubmit, onClose }: Props) {
           </p>
         </div>
 
-        <details className="field" open={address !== ''}>
+        <details
+          className="field"
+          open={addressOpen || address !== ''}
+          onToggle={(event) => setAddressOpen(event.currentTarget.open)}
+        >
           <summary className="field-label">API address (optional)</summary>
           <label htmlFor={`${id}-address`}>API address</label>
           <input

@@ -27,6 +27,18 @@ export function summarize(values: readonly number[]): Summary {
   return { n, median, min: sorted[0] ?? null, max: sorted[n - 1] ?? null, mean, stdev };
 }
 
+/** Above this coefficient of variation a metric's rounds are called noisy. */
+export const NOISY_CV = 0.05;
+
+/**
+ * The coefficient of variation: the standard deviation as a share of the mean, so the spread of a
+ * time and of a speed read on one scale. Null below two rounds or with a mean of zero.
+ */
+export function variation(summary: Summary): number | null {
+  if (summary.stdev === null || summary.mean === null || summary.mean === 0) return null;
+  return summary.stdev / Math.abs(summary.mean);
+}
+
 /** How a machine's rounds are summed up: the median, or the average (mean). */
 export const STATISTICS = ['median', 'mean'] as const;
 export type Statistic = (typeof STATISTICS)[number];
@@ -49,6 +61,8 @@ export function statisticWord(statistic: Statistic, plural = false): string {
 
 /** A clear winner needs a gap of more than this between the medians or averages. */
 export const GATE_RATIO = 1.1;
+/** Rounds each machine needs before ranges that do not overlap name a winner. */
+export const RANGE_MIN_ROUNDS = 5;
 
 export interface Verdict {
   /** `none` when fewer than two machines have a value. */
@@ -93,9 +107,12 @@ export function gate(
   const ratio = low === 0 ? (high === 0 ? 1 : Infinity) : high / low;
   const base = { leader: first.index, runnerUp: second.index, ratio };
   if (ratio > GATE_RATIO) return { ...base, kind: 'win', reason: 'gap' };
+  // With few rounds two ranges miss each other by chance: of two identical machines with 1
+  // percent of noise, one "won" this way in a third of 2-round races and a tenth of 3-round
+  // ones, and in under 1 percent with 5.
   const apart =
-    a.n >= 2 &&
-    b.n >= 2 &&
+    a.n >= RANGE_MIN_ROUNDS &&
+    b.n >= RANGE_MIN_ROUNDS &&
     (better === 'lower' ? (a.max ?? 0) < (b.min ?? 0) : (a.min ?? 0) > (b.max ?? 0));
   if (apart) return { ...base, kind: 'win', reason: 'ranges' };
   return { ...base, kind: 'tie', reason: null };

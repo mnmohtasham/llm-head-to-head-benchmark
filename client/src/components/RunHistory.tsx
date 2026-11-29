@@ -223,6 +223,8 @@ export function RunHistory({
   onClose: () => void;
 }) {
   const [filter, setFilter] = useState<HistoryFilter>(DEFAULT_HISTORY_FILTER);
+  /** Null until the list is opened or closed by hand; then as it was left. */
+  const [runsOpen, setRunsOpen] = useState<boolean | null>(null);
   const history = useMemo(
     () => runHistory(runs, anchor, filter, statistic),
     [runs, anchor, filter, statistic],
@@ -373,7 +375,11 @@ export function RunHistory({
             </ol>
           )}
 
-          <details className="history-runs" open={list.length <= 12}>
+          <details
+            className="history-runs"
+            open={runsOpen ?? list.length <= 12}
+            onToggle={(event) => setRunsOpen(event.currentTarget.open)}
+          >
             <summary>Every run ({list.length})</summary>
             <div className="table-scroll history-scroll" tabIndex={0} aria-label="Every run">
               <table className="metrics-table history-table" data-testid="history-table">

@@ -194,8 +194,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     return reply.code(403).send(body);
   });
 
+  // Set once the streams exist.
+  let endStreams = () => undefined as void;
   await registerAuth(app, options.dataDir, {
     password: options.password ?? null,
+    onSignOut: () => endStreams(),
     ...(options.clock ? { now: options.clock } : {}),
   });
 
@@ -212,10 +215,19 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const catalog = new ModelCatalog();
   const timings = { ...DEFAULT_LOAD_TIMINGS, ...options.loadTimings };
   const loads = new LoadManager(store, timings, app.log);
+  /** LM Studio and Ollama loads in flight, by machine: a race waits for them as for Unsloth's. */
+  const engineLoads = new Map<string, string>();
+  const isLoading = (machineId: string) => loads.isActive(machineId) || engineLoads.has(machineId);
   registerMachineRoutes(app, store, {
     probeTimeouts: { ...DEFAULT_PROBE_TIMEOUTS, ...options.probeTimeouts },
     version,
     onMachineChanged: (id) => catalog.invalidate(id),
+    inUse: (id) =>
+      racingOn(id)
+        ? 'A race is running on this machine. Cancel it or wait for it to finish.'
+        : isLoading(id)
+          ? 'A model is loading on this machine. Wait for it to finish.'
+          : null,
   });
   // Set once the race manager exists: model changes wait for a race on the machine to end.
   let racingOn = (_machineId: string) => false;
@@ -233,6 +245,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     ...options.telemetry,
   });
   const streams = new LiveStreams();
+  endStreams = () => streams.endAll();
   registerTelemetryRoutes(app, { store, telemetry, streams });
   const audio = new AudioStore(options.dataDir);
   const images = new ImageStore(options.dataDir);
@@ -253,6 +266,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       sessionStore.summaries(),
       (id) => sessionStore.load(id),
       () => racing(),
+      (id, error) => app.log.warn({ err: error, sessionId: id }, 'no result file for this race'),
     )
     .then((written) => {
       if (written > 0) app.log.info({ written }, 'wrote result files for earlier races');
@@ -263,7 +277,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     sessions: sessionStore,
     timings: { ...DEFAULT_RUN_TIMINGS, ...options.runTimings },
     log: app.log,
-    isLoading: (machineId) => loads.isActive(machineId),
+    isLoading,
     telemetry,
     audio,
     images,
@@ -272,7 +286,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   });
   racing = () => sessions.racing();
   racingOn = (id) => sessions.racingOn(id);
-  const races = new RaceStarter({ store, sessions, isLoading: (id) => loads.isActive(id), audio });
+  const races = new RaceStarter({ store, sessions, isLoading, audio });
   registerSessionRoutes(app, { store, sessions, races, streams, audio, images, results });
   const suiteStore = new SuiteStore(options.dataDir, app.log);
   await suiteStore.init();
@@ -287,11 +301,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   registerRunRoutes(app, { runs: new DeviceRunIndex(sessionStore, app.log) });
   registerLmStudioRoutes(app, {
     store,
+    loading: engineLoads,
     loadTimeoutMs: options.loadTimings?.loadTimeoutMs ?? 20 * 60_000,
     isRacing: (id) => sessions.racingOn(id),
   });
   registerOllamaRoutes(app, {
     store,
+    loading: engineLoads,
     loadTimeoutMs: options.loadTimings?.loadTimeoutMs ?? 20 * 60_000,
     isRacing: (id) => sessions.racingOn(id),
   });

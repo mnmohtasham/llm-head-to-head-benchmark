@@ -2,6 +2,8 @@ import {
   comboLabel,
   suiteColumns,
   suiteCsv,
+  suiteIndex,
+  suiteIndexCsv,
   suiteLabel,
   suiteRows,
   type Suite,
@@ -33,12 +35,12 @@ export function when(iso: string): string {
 
 export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-function downloadCsv(suite: Suite) {
-  const blob = new Blob([suiteCsv(suite)], { type: 'text/csv;charset=utf-8' });
+function downloadCsv(suite: Suite, csv: string, kind = '') {
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `model-duel-suite-${suite.createdAt.slice(0, 10)}-${suite.id.slice(0, 8)}.csv`;
+  link.download = `model-duel-suite${kind}-${suite.createdAt.slice(0, 10)}-${suite.id.slice(0, 8)}.csv`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -82,6 +84,8 @@ export function SuiteReport({ suite }: { suite: Suite }) {
     (race) => (race.state === 'skipped' || race.state === 'failed') && race.error,
   );
   const s = suite.settings;
+  // While races are still to come the index would move with each one.
+  const index = suite.state === 'running' ? null : suiteIndex(suite);
   return (
     <section
       className="panel suite-report"
@@ -198,6 +202,54 @@ export function SuiteReport({ suite }: { suite: Suite }) {
           ? ' Time to first token and decode speed are the machines’ servers’ own numbers (“server”) where every machine in that race reported them, otherwise Model Duel’s measurement for all of them (“Model Duel”).'
           : ''}
       </p>
+      {index ? (
+        <div className="suite-index" data-testid="suite-index">
+          <h3 className="section-title">Suite index</h3>
+          <div className="table-scroll">
+            <table className="metrics-table">
+              <thead>
+                <tr>
+                  <th scope="col">Machine</th>
+                  {index.metrics.map((metric) => (
+                    <th key={metric.key} scope="col" className="num">
+                      {metric.label}
+                      <span className="cell-detail">{plural(metric.races, 'race', 'races')}</span>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {index.rows.map((row) => (
+                  <tr
+                    key={row.machine.id}
+                    data-machine={row.machine.name}
+                    style={{ '--machine': row.machine.color } as CSSProperties}
+                  >
+                    <th scope="row" className="suite-machine">
+                      {row.machine.name}
+                    </th>
+                    {row.cells.map((cell, i) => (
+                      <td
+                        key={index.metrics[i]?.key ?? i}
+                        className="num"
+                        data-metric={index.metrics[i]?.key}
+                      >
+                        {cell.index === null ? '—' : `${cell.index.toFixed(1)}%`}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="field-hint">
+            In each race a machine&apos;s number is set against the best machine&apos;s in that
+            race; the index is the geometric mean of those ratios, so 100% means best in every race
+            and 50% means half as good on the whole. A race counts for a metric only when every
+            machine has a number for it.
+          </p>
+        </div>
+      ) : null}
       {problems.length > 0 ? (
         <ul className="start-check" data-testid="suite-problems">
           {problems.map((race) => (
@@ -206,9 +258,22 @@ export function SuiteReport({ suite }: { suite: Suite }) {
         </ul>
       ) : null}
       <div className="report-actions">
-        <button type="button" className="btn btn-outline" onClick={() => downloadCsv(suite)}>
+        <button
+          type="button"
+          className="btn btn-outline"
+          onClick={() => downloadCsv(suite, suiteCsv(suite))}
+        >
           Download CSV
         </button>
+        {index ? (
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={() => downloadCsv(suite, suiteIndexCsv(index), '-index')}
+          >
+            Download index CSV
+          </button>
+        ) : null}
       </div>
     </section>
   );

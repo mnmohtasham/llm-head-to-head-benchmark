@@ -1,6 +1,7 @@
 import {
   comparisonTable,
   GATE_RATIO,
+  RANGE_MIN_ROUNDS,
   runsOf,
   statisticOf,
   statisticWord,
@@ -152,9 +153,10 @@ export function StatsTable({
         {multi ? (
           <li>
             A machine wins a row only when its {statisticWord(statistic)} is more than{' '}
-            {Math.round((GATE_RATIO - 1) * 100)} percent better, or when its round-to-round range
-            does not overlap the runner-up&apos;s. Otherwise the row is a tie. Failed rounds do not
-            count, and the warm-up never does.
+            {Math.round((GATE_RATIO - 1) * 100)} percent better, or when both ran at least{' '}
+            {RANGE_MIN_ROUNDS} rounds and its round-to-round range does not overlap the
+            runner-up&apos;s. Otherwise the row is a tie. Failed rounds do not count, and the
+            warm-up never does.
           </li>
         ) : null}
         {skews.length > 0 ? (

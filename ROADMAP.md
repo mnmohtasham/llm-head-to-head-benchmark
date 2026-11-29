@@ -925,6 +925,53 @@ Automated tests
 Exit checklist
 - [ ] Phase gate passes; a race of two real models on the coding test waits for two reachable machines.
 
+## Phase 25: Standard tests, standard suites and a production sweep
+
+**You can** tell at a glance whether a race ran under the standard conditions for its prompt, start a
+named standard suite with one click, where every prompt gets the Max tokens that suits it, and read
+one index per machine that sums a whole suite up. Asked by Mani on 2026-11-29, with a sweep for bugs.
+Needs: 24. Size: M.
+
+What the research said (sources in `docs/phases/phase-25.md`)
+- Tools disagree on definitions, so numbers compare only when the definitions and the workload match
+  (NVIDIA's benchmarking guide; GenAI-Perf and LLMPerf differ on inter-token latency and on the
+  window of tokens per second). A test is therefore a prompt together with its conditions.
+- Fixed, published workload shapes: llama-bench's 512 prompt tokens and 128 generated, five
+  repetitions, mean and standard deviation; Artificial Analysis's 1k, 10k and 100k input tokens;
+  MLPerf's fixed dataset with bounds on time to first token and time per output token.
+- A suite of unlike tests is summed up with the geometric mean of normalised ratios, as SPEC does:
+  it is the one mean that ranks machines the same whichever machine is the reference.
+- Results vary between runs even at a fixed seed, so a result needs repetitions and its spread
+  (two to five repetitions cover most of the gain).
+
+Scope
+- **Standard conditions**, version 1 (`shared/src/standard.ts`): for each standard prompt, its Max
+  tokens for thinking off and on, default sampling, cold prefill, a warm-up, at least 3 rounds.
+  Thinking, reasoning effort, the mode and the order are settings of a test, not deviations.
+- A finished text race says **Standard test** or lists how it differs; the Results tab can show and
+  filter it. Worked out from the saved race, so old races are judged too and no file format changes.
+- **Suites**: Max tokens can be "each prompt's standard value", which is the default, so a suite no
+  longer gives a one-sentence question and a page of code the same limit. Four standard suites fill
+  the form: Quick, Speed, Coding and Full.
+- **Suite index**: per machine and headline metric, the geometric mean over the suite's races of the
+  machine's number against the best machine's in that race, as a percentage; only races every
+  machine finished count. On the suite's page, with a CSV of its own.
+- **Spread**: the statistics table shows the coefficient of variation and marks a metric whose rounds
+  vary by more than 5 percent as noisy.
+- A glossary in the README that maps Model Duel's metric names to the ones other tools use.
+- **Sweep**: a review of the server, the page and the shared logic for defects, each finding checked
+  against the code before it is fixed, with a test where one fits.
+- Not in scope: changing what a metric measures; a judge model; new workloads.
+
+Automated tests
+- Unit: the deviations of every kind of race, the suite expansion with standard Max tokens, the
+  index (direction, missing values, one machine, ties), the coefficient of variation.
+- Integration: a suite with standard Max tokens queues each race with its own value.
+- Browser: a standard suite started from its button; the race's standard note; the index.
+
+Exit checklist
+- [x] Phase gate passes; a standard suite on two real machines waits for reachable ones.
+
 ## Testing across phases
 
 - **Test servers.** The stand-in Unsloth (the "mock" of earlier phases, in `test-servers/` since phase 21)

@@ -36,8 +36,11 @@ export function useTelemetry(machineIds: readonly string[]) {
 
   useEffect(() => {
     if (!key) return;
-    const source = new EventSource(api.telemetryStreamUrl(key.split(',')));
-    source.onmessage = (event) => {
+    let source: EventSource;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let wait = 1000;
+    let stopped = false;
+    const onMessage = (event: MessageEvent) => {
       const message = JSON.parse(event.data as string) as TelemetryStreamMessage;
       if (message.type === 'status') {
         setView((current) => ({
@@ -59,7 +62,27 @@ export function useTelemetry(machineIds: readonly string[]) {
         }));
       }
     };
-    return () => source.close();
+    const connect = () => {
+      source = new EventSource(api.telemetryStreamUrl(key.split(',')));
+      source.onmessage = (event) => {
+        wait = 1000;
+        onMessage(event);
+      };
+      source.onerror = () => {
+        // A dropped connection is opened again by the browser. An answer that is not a stream,
+        // a proxy's 502 while the server restarts for one, closes it for good: try again, a
+        // little later each time.
+        if (stopped || source.readyState !== EventSource.CLOSED) return;
+        retry = setTimeout(connect, wait);
+        wait = Math.min(wait * 2, 30_000);
+      };
+    };
+    connect();
+    return () => {
+      stopped = true;
+      if (retry) clearTimeout(retry);
+      source.close();
+    };
   }, [key]);
 
   /** What the server answered when the switch was turned. */

@@ -167,6 +167,10 @@ export function useRace({ workload, machines, addLog, describeRun, onOpen }: Opt
         }
         setSession(view);
         setShownRound(null);
+        // A race that opened ends what was said about one that did not.
+        setFormError(null);
+        // The blind vote belongs to the race it was started for.
+        setBlind(false);
         // Opening a race on purpose loads its settings, so Start runs it again.
         if (view.id === routeId) setToFill(view);
       },

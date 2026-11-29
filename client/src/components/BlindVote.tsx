@@ -113,7 +113,7 @@ export function BlindVote({
           >
             Reveal
           </button>
-          <button type="button" className="btn btn-quiet" onClick={() => onClose(null)}>
+          <button type="button" className="btn btn-quiet" onClick={() => onClose(latest.current)}>
             Leave without revealing
           </button>
         </div>

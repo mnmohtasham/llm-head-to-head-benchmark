@@ -2,6 +2,8 @@ import {
   DEFAULT_PLAN,
   MAX_ROUNDS,
   REASONING_EFFORTS,
+  standardDeviations,
+  standardNote,
   statisticOf,
   type CloudModel,
   type MachineView,
@@ -332,7 +334,7 @@ export const PreflightPanel = memo(function PreflightPanel({
         <p className={problem.error ? 'field-error' : 'field-hint'}>{problem.text}</p>
       ) : checking ? (
         <p className="field-hint" data-testid="preflight-status">
-          Checking the machines…
+          {running ? 'Paused while the race runs.' : 'Checking the machines…'}
         </p>
       ) : error ? (
         <p className="field-error" data-testid="preflight-status">
@@ -515,6 +517,15 @@ export function RaceReport({
         )
       ) : null}
       {!running && counted ? <Scoreboard session={session} /> : null}
+      {!running && counted && session.workload === 'text' ? (
+        <p
+          className="standard-note"
+          data-testid="standard-note"
+          data-standard={standardDeviations(session.config, session.plan).length === 0}
+        >
+          {standardNote(standardDeviations(session.config, session.plan))}
+        </p>
+      ) : null}
       {!running && round && counted ? (
         <RaceCharts session={session} round={round} label={label} />
       ) : null}

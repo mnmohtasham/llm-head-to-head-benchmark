@@ -326,6 +326,11 @@ export class SessionManager {
   private readonly recent = new Map<string, SessionView>();
   /** Set when the app stops, so nothing slow starts after the races are cancelled. */
   private closing = false;
+  /** Settles when the app stops, so a wait of minutes, such as a model reload, is given up. */
+  private stopWaiting: () => void = () => undefined;
+  private readonly stopped = new Promise<void>((resolve) => {
+    this.stopWaiting = resolve;
+  });
   /** Changes to finished races (votes, the statistic), one at a time per race. */
   private readonly edits = new Map<string, Promise<unknown>>();
 
@@ -477,6 +482,8 @@ export class SessionManager {
     this.active.set(id, entry);
     entry.done = this.execute(entry).catch(async (error: unknown) => {
       this.deps.log.error({ err: error, sessionId: id }, 'race stopped by an error');
+      // Whatever was still asking a machine for something stops with the race.
+      entry.controller.abort();
       await this.finishSession(
         entry,
         'failed',
@@ -597,6 +604,11 @@ export class SessionManager {
 
   /** Deletes a finished session. */
   async remove(id: string): Promise<'deleted' | 'running' | 'missing'> {
+    // After any vote or change of statistic still being saved, which would write the file back.
+    return this.edit(id, () => this.applyRemove(id));
+  }
+
+  private async applyRemove(id: string): Promise<'deleted' | 'running' | 'missing'> {
     const entry = this.active.get(id);
     if (entry) {
       if (entry.session.finishedAt === null) return 'running';
@@ -622,6 +634,7 @@ export class SessionManager {
 
   async close(): Promise<void> {
     this.closing = true;
+    this.stopWaiting();
     const entries = [...this.active.values()];
     for (const entry of entries) entry.controller.abort();
     await Promise.allSettled(entries.map((entry) => entry.done));
@@ -971,10 +984,19 @@ export class SessionManager {
     await Promise.all(
       targets.map(async ({ machine, provenance }) => {
         try {
-          provenance.restore = await this.deps.restoreText(
-            machine,
-            provenance.statusBefore as ModelStatus,
-          );
+          // The reload goes on at the machine; only the wait for it ends when the app stops, or
+          // stopping would hang for as long as the model takes to load.
+          const outcome = await Promise.race([
+            this.deps.restoreText(machine, provenance.statusBefore as ModelStatus),
+            this.stopped.then(() => null),
+          ]);
+          provenance.restore = outcome ?? {
+            model: provenance.statusBefore?.activeModel ?? 'the chat model',
+            quant: provenance.statusBefore?.quant ?? null,
+            state: 'skipped',
+            error: 'Model Duel stopped while the chat model was loading again.',
+            durationMs: null,
+          };
         } catch (error) {
           provenance.restore = {
             model: provenance.statusBefore?.activeModel ?? 'the chat model',

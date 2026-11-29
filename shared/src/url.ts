@@ -34,6 +34,23 @@ export function normalizeBaseUrl(
   const typed = input.trim();
   if (!typed) return { ok: false, error: 'Enter the machine address, for example 192.168.1.10.' };
 
+  // A backslash or a control character is a slip of the hand; the parser would guess a host.
+  // eslint-disable-next-line no-control-regex
+  if (/[\\\u0000-\u001f\u007f]/.test(typed)) {
+    return { ok: false, error: `"${typed}" is not a valid address.` };
+  }
+  // Digits and dots that are not four parts: the parser reads 8888 as 0.0.34.184 and 192.168.1
+  // as 192.168.0.1, another machine than the one meant.
+  const hostTyped = typed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split(/[/:?#]/)[0] ?? '';
+  if (/^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*\.?$/i.test(hostTyped)) {
+    if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostTyped)) {
+      return {
+        ok: false,
+        error: `"${typed}" is not a full address. An IP address has four numbers, as in 192.168.1.10.`,
+      };
+    }
+  }
+
   let text = typed;
   if (!HAS_SCHEME.test(text) && isBareIpv6(text)) text = `[${text}]`;
   if (!HAS_SCHEME.test(text)) text = `http://${text}`;

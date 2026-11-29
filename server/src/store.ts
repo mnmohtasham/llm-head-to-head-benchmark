@@ -88,14 +88,20 @@ export async function writeFileAtomic(file: string, data: string): Promise<void>
   const temporary = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   // Flushed to disk before the rename, so a power cut leaves the old file or the new one, never
   // an empty one.
-  const handle = await open(temporary, 'w', 0o600);
   try {
-    await handle.writeFile(data);
-    await handle.sync();
-  } finally {
-    await handle.close();
+    const handle = await open(temporary, 'w', 0o600);
+    try {
+      await handle.writeFile(data);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await rename(temporary, file);
+  } catch (error) {
+    // A write that fails, on a full disk for one, must not leave its temporary file to pile up.
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
   }
-  await rename(temporary, file);
   await chmod(file, 0o600);
 }
 

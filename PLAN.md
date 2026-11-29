@@ -1,6 +1,6 @@
 # Model Duel v2: build plan
 
-Status: draft v2.25, 2026-11-25. Supersedes the v1 "Model Duel" text. Build order: ROADMAP.md.
+Status: draft v2.26, 2026-11-29. Supersedes the v1 "Model Duel" text. Build order: ROADMAP.md.
 Unsloth facts below were verified against the Unsloth Studio backend source
 (`studio/backend` in unslothai/unsloth, commit f9bffe2, 2026-09-24) and the public docs.
 Re-verify them with the probe (section 3.1) against the versions actually installed.
@@ -20,7 +20,7 @@ median or average (phase 16), in sections 5 and 6. v2.16 sends runs to a public 
 its agent (phase 19), at Mani's request. v2.19 packages the controller for Docker (phase 20), in
 sections 3 and 8, and records how far output length moves between rounds, in section 5. v2.20
 makes it ready for production and open source (phase 21): an optional password and the security
-measures in section 3, test servers that only the tests start in section 9, and no demo. v2.25 adds the code check, the page preview and the coding test preset (phase 24), in sections 4.1, 6 and 7. v2.21 makes LLM Bench the only results service, in section 7.3. v2.22 makes headlines use the servers' own numbers and sends only runs with a standard prompt, in sections 5 and 7.3. v2.23 (phase 22) adds Ollama and OpenAI-compatible machines in section 2.9, comparing runs and a machine's history in section 7.2, benchmark suites in section 7.4, and what a review of timing, size, shutdown and security changed, in sections 3 and 8. v2.24 (phase 23) adds Unsloth's KV cache, speculative decoding, vision and llama-server load settings, verified against the installed Unsloth Studio 2026.11.3 backend, in section 2.3, the comparisons they need in section 5, and forms that remember their settings in section 7.
+measures in section 3, test servers that only the tests start in section 9, and no demo. v2.25 adds the code check, the page preview and the coding test preset (phase 24), in sections 4.1, 6 and 7. v2.26 (phase 25) adds the standard conditions of a test in section 5.16, standard suites and the suite index in section 7.4, and what a sweep for defects changed in sections 3 and 8. v2.21 makes LLM Bench the only results service, in section 7.3. v2.22 makes headlines use the servers' own numbers and sends only runs with a standard prompt, in sections 5 and 7.3. v2.23 (phase 22) adds Ollama and OpenAI-compatible machines in section 2.9, comparing runs and a machine's history in section 7.2, benchmark suites in section 7.4, and what a review of timing, size, shutdown and security changed, in sections 3 and 8. v2.24 (phase 23) adds Unsloth's KV cache, speculative decoding, vision and llama-server load settings, verified against the installed Unsloth Studio 2026.11.3 backend, in section 2.3, the comparisons they need in section 5, and forms that remember their settings in section 7.
 
 ## 0. Decisions so far
 
@@ -671,7 +671,9 @@ to 4 percent of mean power times duration, about 0.14 tokens per joule at 164 W.
 14. Winner gate: a winner is highlighted only when the per-round ranges do not overlap or the median gap
     exceeds ten percent; otherwise the scoreboard says tie. As built, the gap is the ratio of the two medians
     (more than 1.10), the leader is compared with the runner-up only, and ranges count only when both
-    machines have at least two finished rounds. Phase 5 measured the noise floor on the RTX machine at a
+    machines have at least five finished rounds (`RANGE_MIN_ROUNDS`; two until phase 25, when a
+    simulation of two identical machines with 1 percent of noise showed a ranges win in 33 percent
+    of 2-round races and 10 percent of 3-round ones, against under 1 percent with 5). Phase 5 measured the noise floor on the RTX machine at a
     decode-speed standard deviation of 1.6 percent of the median over five rounds, well inside the gate.
     Since phase 16 the plan's `statistic` (`median` by default, or `mean`) picks what the gate, the
     comparison, the scoreboard, the exports and the result file compare; a finished race can switch,
@@ -894,7 +896,35 @@ repeated. `settings.prompt` names it and `settings.promptText` carries its publi
 8K and 32K presets and audio); `POST /api/share/send` answers 409 `not_standard` for anything else,
 and the preview says why. The "include my prompt" option is gone.
 
+16. Standard conditions (phase 25, `shared/src/standard.ts`, version 1). A standard test is a
+    standard prompt with: the Max tokens of `SUGGESTED_MAX_TOKENS` for its thinking setting, the
+    default sampling, cold prefill, a warm-up and at least 3 rounds. Thinking, effort, mode and
+    order are settings of a test. `standardDeviations(config, plan)` lists how a race differs, from
+    what it was asked for, so nothing is stored and earlier races are judged the same way; the
+    race's report and the Results tab's `standard` column show it. The conditions follow what the
+    tools in use agree on: a fixed workload shape (llama-bench's 512 prompt and 128 generated
+    tokens, Artificial Analysis's 1k, 10k and 100k input tokens, MLPerf's fixed dataset),
+    repetitions with their spread, and stated definitions, since GenAI-Perf and LLMPerf differ on
+    inter-token latency and on the window of tokens per second. Decode speed here is the inverse
+    of GenAI-Perf's inter-token latency, `(N - 1) / (t_last - t_first)`; end-to-end speed is
+    Artificial Analysis's output speed. A cell's spread adds the coefficient of variation
+    (`variation`, standard deviation over the mean), and above `NOISY_CV` (5 percent) the word
+    "noisy". Conditions never change under a version.
+
 ### 7.4 Benchmark suites
+
+Since phase 25 a suite request has `standardMaxTokens` (false in earlier files): with it, each race
+takes `suggestedMaxTokens(preset, thinking)` and `maxTokens` is not an axis, so a suite is prompts
+by thinking settings; without it, at least one Max tokens value is needed, as before. The page
+starts with it on. `STANDARD_SUITES` (Quick, Speed, Coding, Full) are sets of prompts and thinking
+settings that fill the form at the standard conditions; they are not stored, and a suite started
+from one is an ordinary suite. `suiteIndex(suite)` sums a finished suite of two or more machines
+up: for each headline metric with a better direction, each race where every machine has a number
+above zero gives each machine the ratio of its number to the best machine's (the reciprocal for a
+lower-is-better metric), and the index is the geometric mean of a machine's ratios, times 100. The
+geometric mean is the only mean of normalised numbers whose ranking does not depend on the
+reference machine, which is why SPEC uses it. `suiteIndexCsv` exports it.
+
 
 A suite queues a matrix of text races and runs them unattended, one after another. Its axes are
 one or more standard presets (`SUITE_PRESET_IDS` in `shared/src/suite.ts`: every preset but
@@ -954,6 +984,23 @@ reads a running suite every 2 seconds rather than streaming it: a suite changes 
 each race has its own stream on the Text tab.
 
 ## 8. Timing discipline
+
+Phase 25 sweep, what changed here and in section 3. A file write that fails removes its temporary
+file. A model load checks again for a load or a race after reading the model list, and LM Studio
+and Ollama loads count as loads for a race about to start. Deleting a race waits for a vote or a
+change of statistic still being saved. A machine cannot be deleted while a race or a load uses it
+(409 `busy`). Stopping the app no longer waits for a chat model being loaded back after an image
+race: the reload goes on at the machine and is recorded as skipped. An event stream whose reader
+stopped reading is closed at 16 MB unsent (`STREAM_BACKLOG_BYTES`); signing out ends the open
+streams; the page opens the telemetry stream again after an answer that was not a stream. Result
+files for earlier races go on after one that cannot be read. Public result files redact the
+non-token raw events, home folders with spaces, more providers' keys and bearer tokens. Word
+error rate keeps the letters of every script and compares Chinese, Japanese and Thai sign by
+sign. Known and left: decode speed assumes one token per chunk, so a server that batches tokens
+reads fast unless it reports its own speed; the live Total on the Transcribe and Image panes uses
+the server's clock, so a browser on another computer with a different clock shows it off until the
+run ends; the Results index and a running race's export read large files on the event loop.
+
 
 `performance.now()` only. Stamp first in the data handler, then parse. Parse SSE events, not raw reads, and
 mark events from the same read as coalesced. Each run gets its own connection, because Unsloth answers

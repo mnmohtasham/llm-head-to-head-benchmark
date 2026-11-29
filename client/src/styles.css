@@ -2767,3 +2767,18 @@ textarea {
   color: var(--faint);
   cursor: default;
 }
+
+/* Whether a race ran under the standard conditions of its prompt. */
+.standard-note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.standard-note[data-standard='true'] {
+  color: var(--ok);
+}
+
+.suite-index {
+  margin-top: 16px;
+}

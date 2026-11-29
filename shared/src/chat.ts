@@ -291,6 +291,9 @@ export function computeClientMetrics(timeline: RunTimeline): ClientMetrics {
     promptTokens: usage?.promptTokens ?? null,
     outputTokens,
     cachedTokens: usage?.cachedTokens ?? null,
+    // One token per chunk is assumed, which holds for llama.cpp and MLX. A server that sends
+    // several tokens per chunk reads too fast here; the headline then uses its own number, and
+    // end-to-end speed does not depend on chunks at all.
     decodeTokPerSec: decodeMs !== null && counted > 1 ? perSecond(counted - 1, decodeMs) : null,
     tokensEstimated: outputTokens === null,
     endToEndTokPerSec: counted > 0 ? perSecond(counted, totalMs) : null,

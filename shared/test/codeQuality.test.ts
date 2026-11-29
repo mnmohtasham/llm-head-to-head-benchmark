@@ -190,8 +190,65 @@ describe('the code check', () => {
       externalUrls(
         '<svg xmlns="http://www.w3.org/2000/svg"><script src="//cdn.example/x.js"></script>' +
           "<style>a{background:url(https://img.example/a.png)}</style><script>import('https://esm.sh/x')</script>",
+      ).sort(),
+    ).toEqual(['//cdn.example/x.js', 'https://esm.sh/x', 'https://img.example/a.png']);
+    // A link to click and an address in a comment load nothing.
+    expect(
+      externalUrls(
+        '<a href="https://threejs.org">Three.js</a><!-- see "https://x.example/a" -->' +
+          '<script>// from (https://y.example/z)\nconst docs = "https://docs.example";</script>' +
+          '<link rel="stylesheet" href="https://fonts.example/a.css">',
       ),
-    ).toEqual(['//cdn.example/x.js', 'https://img.example/a.png', 'https://esm.sh/x']);
+    ).toEqual(['https://fonts.example/a.css']);
+  });
+
+  it('does not fail valid code for what only looks wrong', () => {
+    // Rest parameters and spreads are not "... rest of the code".
+    const spread = fenced(
+      '// Sums.\nfunction f(a, ...rest) {\n  const { x, ...other } = a;\n  return [x, ...rest, other];\n}\n',
+      'js',
+    );
+    expect(level(checkCode(spread), 'placeholders')).toBe('pass');
+    // The word TODO in the page's own text is not a note to self.
+    expect(
+      level(checkCode(fenced(PAGE.replace('<body>', '<body><h1>TODO list</h1>'))), 'placeholders'),
+    ).toBe('pass');
+    expect(level(checkCode(fenced('// TODO: the rest\nlet a = 1;\n', 'js')), 'placeholders')).toBe(
+      'fail',
+    );
+    expect(
+      level(checkCode(fenced('let a = 1;\n// ... existing code\n', 'js')), 'placeholders'),
+    ).toBe('fail');
+    // A division after ++, and a regular expression the scanner cannot place: the parser read
+    // the script to its end, so its brackets match.
+    const tricky = fenced(
+      '// Halves.\nlet i = 0;\nconst h = i++ / 2;\nif (h) {\n  i = 1;\n}\nif (i) /[\'"({]/.test("x");\n',
+      'js',
+    );
+    expect(level(checkCode(tricky), 'syntax')).toBe('pass');
+    expect(level(checkCode(tricky), 'balanced')).toBe('pass');
+    // JSX is not JavaScript the scanner knows, so its brackets are not judged.
+    const jsx = checkCode(
+      fenced('// A greeting.\nfunction Hi() {\n  return (<div>hi</div>);\n}\n', 'jsx'),
+    );
+    expect(jsx.checks.map((check) => check.id)).not.toContain('balanced');
+  });
+
+  it('reads a fence that says more than a language', () => {
+    const titled = '```js title="a.js"\nlet a = 1;\n```\nSome text after.\n';
+    expect(codeBlocks(titled)).toEqual([{ lang: 'js', code: 'let a = 1;', closed: true }]);
+    const named = `Here it is:\n\`\`\`html:index.html\n${PAGE}\n\`\`\`\nDone.`;
+    expect(extractHtml(named)).toMatchObject({ html: PAGE, complete: true });
+  });
+
+  it('stays quick on a page of blank lines, a long comment or a long run of spaces', () => {
+    const started = performance.now();
+    checkCode(fenced(`// Empty.\n${'\n'.repeat(100_000)}let a = 1;\n`, 'js'));
+    checkCode(fenced(`/*\n${'a line of words\n'.repeat(7000)}*/\nlet a = 1;\n`, 'js'));
+    checkCode(fenced(`function${' '.repeat(20_000)}!\n`, 'js'));
+    checkCode(fenced(PAGE.replace('<script>', `${'\n'.repeat(100_000)}<script>`)));
+    // Seconds each before; a wide margin for a slow test machine.
+    expect(performance.now() - started).toBeLessThan(3000);
   });
 });
 
