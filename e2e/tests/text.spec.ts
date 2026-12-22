@@ -431,8 +431,9 @@ test.describe('presets, prefill and pre-flight', () => {
     await expect(preview(LINUX.name).getByTestId('preview-status')).toContainText(/\d+ errors/, {
       timeout: 15_000,
     });
+    // The line is the line in the file the model wrote, not in the page with the shim put in.
     await expect(preview(LINUX.name).getByTestId('preview-errors')).toContainText(
-      'drawBirds is not defined',
+      'drawBirds is not defined (line 39)',
     );
     // The page runs in a sandbox: its frame has an origin of its own and cannot reach the app.
     await expect(preview(MAC.name).locator('iframe')).toHaveAttribute(

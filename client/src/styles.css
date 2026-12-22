@@ -2739,6 +2739,25 @@ textarea {
   color: var(--error);
 }
 
+.preview-network {
+  padding: 8px 12px;
+  border-left: 3px solid var(--warn);
+  color: var(--warn);
+  font-size: 13px;
+}
+
+.preview-network p {
+  margin: 0 0 4px;
+}
+
+.preview-network ul {
+  margin: 0;
+  padding-left: 18px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
 .preview-errors {
   margin: 0;
   padding-left: 18px;
