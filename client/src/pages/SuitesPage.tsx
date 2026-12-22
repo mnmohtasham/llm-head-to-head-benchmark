@@ -691,7 +691,12 @@ export function SuitesPage({ machines, loadError }: Props) {
                       </span>
                       <span>{plural(s.races, 'race', 'races')}</span>
                     </p>
-                    <p className="session-prompt">{s.label}</p>
+                    <p className="session-prompt">
+                      {s.standard ? (
+                        <span className="suite-standard-tag">{s.standard} · standard</span>
+                      ) : null}
+                      {s.label}
+                    </p>
                     <p className="session-machines">
                       {s.machines.map((m) => (
                         <span key={m.id} className="session-machine" style={{ color: m.color }}>

@@ -3,6 +3,8 @@ import {
   DEFAULT_PLAN,
   DEFAULT_SAMPLING,
   MAX_CONCURRENCY,
+  isPack,
+  packProblems,
   PRESETS,
   suggestedMaxTokens,
   serverName,
@@ -315,9 +317,11 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
 
   // The config the form describes, or the reason it cannot be sent yet. Only what is sent is
   // checked: latency mode hides Requests at once, and warm prefill sends no seed.
+  // A graded test is always raced in latency mode, whatever the form last held.
+  const sentMode: TextMode = isPack(preset) ? 'latency' : mode;
   const draft = textConfigSchema.safeParse({
-    mode,
-    concurrency: mode === 'throughput' ? fieldNumber(concurrency) : undefined,
+    mode: sentMode,
+    concurrency: sentMode === 'throughput' ? fieldNumber(concurrency) : undefined,
     preset,
     prompt: preset === 'custom' ? prompt : '',
     maxTokens: fieldNumber(maxTokens),
@@ -744,17 +748,19 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
                     ['latency', 'Latency'],
                     ['throughput', 'Throughput'],
                   ]}
-                  value={mode}
+                  value={isPack(preset) ? 'latency' : mode}
                   onChange={setMode}
-                  disabled={running}
+                  disabled={running || isPack(preset)}
                 />
                 <p className="field-hint">
-                  {mode === 'latency'
-                    ? 'One request per machine: how fast one answer comes.'
-                    : 'Several copies of the prompt at once on each machine: how many tokens it delivers in total.'}
+                  {isPack(preset)
+                    ? 'A graded test runs in latency mode: each answer is graded on its own.'
+                    : mode === 'latency'
+                      ? 'One request per machine: how fast one answer comes.'
+                      : 'Several copies of the prompt at once on each machine: how many tokens it delivers in total.'}
                 </p>
               </div>
-              {mode === 'throughput' ? (
+              {sentMode === 'throughput' ? (
                 <div className="field">
                   <label htmlFor="run-concurrency">Requests at once</label>
                   <input
@@ -808,7 +814,12 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
                   : ''}
               </p>
             </details>
-            <PlanFields plan={plan} running={running} sharing={sharing} />
+            <PlanFields
+              plan={plan}
+              running={running}
+              sharing={sharing}
+              fixedRounds={isPack(preset) ? packProblems(preset).length : null}
+            />
             <div className="remembered-line">
               <p className="field-hint" data-testid="text-remembered">
                 These settings stay for the next race, also after you leave this tab.

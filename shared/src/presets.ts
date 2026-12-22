@@ -19,6 +19,8 @@ export const PRESET_IDS = [
   'island-large',
   'island-day-night',
   'fixed-length',
+  'humaneval-quick',
+  'humaneval',
   'custom',
 ] as const;
 export type PresetId = (typeof PRESET_IDS)[number];
@@ -73,6 +75,18 @@ export const PRESETS: readonly PresetInfo[] = [
     description:
       'A prompt no model finishes, so every machine writes exactly Max tokens. Takes output length out of the comparison.',
   },
+  {
+    id: 'humaneval-quick',
+    label: 'HumanEval · quick',
+    description:
+      'Code correctness on 41 of HumanEval’s 164 Python problems (every fourth), one problem a round. Each answer’s code runs against the problem’s own hidden tests in a sandbox, and the race reports the share solved (pass@1), the number other tools and model cards quote.',
+  },
+  {
+    id: 'humaneval',
+    label: 'HumanEval',
+    description:
+      'All 164 HumanEval problems, one a round, each answer run against its hidden tests in a sandbox. The full benchmark, so its pass@1 compares with published numbers; it takes a while.',
+  },
   { id: 'custom', label: 'Custom', description: 'Your own prompt.' },
 ];
 
@@ -93,6 +107,8 @@ export const SUGGESTED_MAX_TOKENS: Readonly<Record<PresetId, readonly [off: numb
     'island-large': [16000, 24000],
     'island-day-night': [16000, 24000],
     'fixed-length': [512, 512],
+    'humaneval-quick': [2048, 8192],
+    humaneval: [2048, 8192],
     custom: [2048, 2048],
   };
 

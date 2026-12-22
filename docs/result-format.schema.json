@@ -352,6 +352,37 @@
               }
             ]
           },
+          "standard": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "met": {
+                    "type": "boolean"
+                  },
+                  "deviations": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "kvCache": {
+                    "type": ["string", "null"]
+                  }
+                },
+                "required": ["version", "met", "deviations", "kvCache"],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "setup": {
             "type": "array",
             "items": {
@@ -764,6 +795,34 @@
                       "type": "null"
                     }
                   ]
+                },
+                "grade": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "codeCheck": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -880,12 +939,15 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "enum": ["ranges", "gap"]
+                        "enum": ["ranges", "gap", "test"]
                       },
                       {
                         "type": "null"
                       }
                     ]
+                  },
+                  "p": {
+                    "type": ["number", "null"]
                   }
                 },
                 "required": ["kind", "leader", "runnerUp", "ratio", "reason"],

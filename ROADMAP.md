@@ -972,6 +972,117 @@ Automated tests
 Exit checklist
 - [x] Phase gate passes; a standard suite on two real machines waits for reachable ones.
 
+## Phase 26: Same conditions every time
+
+**You can** follow a machine and a model over months on numbers that differ only in the model and
+the machine: a standard run also says how the model was loaded, a history keeps to standard runs,
+and a suite has a score of its own that no other machine moves. Asked by Mani on 2026-12-20 ("I
+need a standard tool that I can compare different results through time ... eliminate all those
+variables that are not related to the model itself"). Needs: 25. Size: M.
+
+What the review found
+- Standard v1 judged only the request. Speculative decoding, the KV cache type, layers left on the
+  CPU and batch sizes were compared only between the machines of one race, so a standard run with
+  MTP on in one month and one with it off the next counted as like for like.
+- The suite index sets each machine against the best machine of the same suite, so it moves when a
+  machine joins or leaves, and a machine alone has none: it cannot follow anything over time.
+- Nothing saved said whether a run was standard: not the result files, not the suites, and History
+  mixed standard and other runs.
+- Nothing noticed another program using a GPU before a request.
+- No test kept a standard prompt's text from changing under its id.
+
+Scope
+- **Standard conditions, version 2**: version 1 plus the load: no speculative decoding (from the
+  status, and from drafted tokens in the stream), every layer on the GPU and none kept on the CPU,
+  the default batch sizes, no extra server arguments. Only what a server reports counts. Judged per
+  machine, from the status read just before the race, so old races are judged too. The KV cache
+  type is a setting of the test, as thinking is (Mani's choice): standard runs compare only at the
+  same KV cache, in the race note, the Results column, History ("Same KV cache") and the score.
+- The race note names each machine whose load differs; the Results tab's Standard test column is
+  per machine; result files gain `machines[].standard` (version, met, deviations), optional, so the
+  format version stays 1.
+- **History**: "Standard tests only", on by default when the first run is one.
+- **Suite score**: per machine and headline metric, the geometric mean of the machine's own numbers
+  over the suite's races, in the metric's unit; one machine is enough. It "compares over time" when
+  the suite is a standard suite run as such, every race finished and every race was standard;
+  otherwise it says why. Suites keep each machine's standard verdict per race from now on. Past
+  suites mark a standard suite by name. CSV of its own.
+- **Busy GPU**: with telemetry on, a round is flagged when a machine's GPU read more than 25 percent
+  busy (median) in the pause before its request.
+- **Frozen prompts**: a test holds a hash of every standard prompt's text.
+- Not in scope: graded answers (phases 27 and 28), a harness (phase 29), the standard verdict in runs
+  sent to LLM Bench (its schema lives in the other repo).
+
+Automated tests
+- Unit: every load deviation and what does not count (f16 named, layers counted with the output
+  layer, a speculative setting that fell back, unknown statuses); the race note; per-machine Results
+  rows; the result file's verdict and its redaction; the history filter both ways; the standard
+  suite match (order, Max tokens, mode, prefill, rounds, warm-up, statistic); the score (geometric
+  mean, unmoved by another machine, every reason it does not compare, mixed sources, CSV); the busy
+  flag (median, too few readings); the frozen prompt hashes.
+
+Real machines
+- A standard Speed suite on the RTX 3060 with speculative decoding off, run twice on different days:
+  both scores say Yes and agree within their noise.
+
+## Phase 27: Code correctness and code quality you can follow
+
+**You can** race models on HumanEval, the coding benchmark other tools quote, and see how many
+problems each answer actually solves, with the code run against the benchmark's own hidden tests in
+a sandbox; and follow the island coding test's code check score over time. Asked by Mani on
+2026-12-20 ("make it comparable to other tools, especially for the code quality and correctness of
+the code"). Needs: 26. Size: L.
+
+Why HumanEval: it is the coding benchmark the other tools and model cards report (pass@1), so a
+number from here sits next to theirs. EvalPlus, BenchLoop, Maximo101's Local-LLM-Benchmark and
+lm-evaluation-harness all run it or its stricter HumanEval+; MIT licence, 164 problems, standard
+library only.
+
+Scope
+- **HumanEval packs**: `HumanEval` (all 164 problems) and `HumanEval · quick` (a fixed 41: every
+  fourth problem, for a first look). A pack is a prompt preset whose race has one round per problem,
+  every machine answering the same problem in the same round, so speed is measured as before.
+- **Prompt**: EvalPlus's instruction for chat models (a self-contained Python script in a code block),
+  with the problem's signature and docstring.
+- **Grading**: the answer's code (the last fenced block that defines the function, the problem's own
+  imports added, its signature added when only a body came) runs with the problem's own tests and
+  `check(entry_point)`. Outcomes: passed, failed (a test failed), error (the code did not run),
+  timed out (10 s), no code. Thinking is never graded.
+- **Sandbox**: Python compiled to WebAssembly (Pyodide), in a child process under Node's permission
+  model (no file writes, reads only of Pyodide's own files, no child processes or workers), with
+  code generation from strings turned off, an empty environment, the JS bridge unregistered, and a
+  time limit that kills and restarts it. Grading runs between rounds, never during a measurement.
+- **Pass rate** (pass@1): per machine, the share of problems passed, with its 95% interval (Wilson);
+  between two machines a winner only by an exact McNemar test on the problems one solved and the
+  other did not (p < 0.05). In the comparison, the round table (each problem), the Results tab,
+  History, the suite score, result files and CSV.
+- **Code check score** of the island prompts, worked out on the server when a round ends and kept
+  with the run, so it is in the Results tab and History too.
+- **Standard**: each pack has standard Max tokens; a standard suite "Code" runs HumanEval · quick
+  with thinking off and on.
+- Not in scope: HumanEval+'s extra tests, other languages, sending pack runs to LLM Bench (its schema
+  lives in the other repo).
+
+## Phase 28: More graded tests and a llama-bench-style speed test
+
+**You can** grade reasoning and instruction following against answer keys, check a model as a
+security reviewer, and compare speed with llama.cpp's own numbers. Needs: 27. Size: L.
+
+Scope
+- **Reasoning**: a fixed subset of GSM8K (MIT), answers graded by the final number.
+- **Instruction following**: IFEval-style rules a program can check (Apache-2.0 source).
+- **Security review**: short code files and configs with planted vulnerabilities and clean decoys;
+  findings in a fixed format (file, line, kind) scored by precision and recall against the key.
+- **llama-bench-style speed**: prompt processing at 512 tokens and generation of 128, at fixed
+  context depths (0, 4K, 16K), so numbers line up with what llama.cpp users post.
+
+## Phase 29: Agentic coding with a pinned harness (only if wanted)
+
+**You can** compare models as coding agents: OpenCode, at one pinned version and configuration,
+works on a small fixture repository with a task and hidden tests, and the app grades the result.
+It measures the model together with the harness, so it stays apart from the standard tests, and the
+harness version is part of every result. Needs: 28. Size: L.
+
 ## Testing across phases
 
 - **Test servers.** The stand-in Unsloth (the "mock" of earlier phases, in `test-servers/` since phase 21)

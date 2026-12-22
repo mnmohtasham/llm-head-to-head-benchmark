@@ -1,6 +1,7 @@
-import { DEFAULT_SAMPLING, type Sampling, type TextConfig } from './chat';
+import { DEFAULT_SAMPLING, type RunView, type Sampling, type TextConfig } from './chat';
+import type { ModelStatus } from './models';
 import { PRESETS, suggestedMaxTokens, type PresetId } from './presets';
-import type { RunPlan } from './session';
+import { speculativeOn, type RunPlan } from './session';
 import type { SuitePresetId, SuiteThinking } from './suite';
 
 /**
@@ -11,10 +12,17 @@ import type { SuitePresetId, SuiteThinking } from './suite';
  * prefill, a warm-up and at least `STANDARD_MIN_ROUNDS` rounds. Thinking, the reasoning effort,
  * the mode and the order of the machines are settings of a test, not deviations from it.
  *
+ * Version 2 adds how the model was loaded, so that only the model and the machine differ between
+ * two standard runs: no speculative decoding, the whole model in GPU memory, the default batch
+ * sizes and no extra server arguments (`loadDeviations`). What a server does not report cannot
+ * count against a run. The KV cache type is a setting of the test, as thinking is, since a
+ * quantized cache is how a large model fits a small GPU: a standard run compares with standard
+ * runs at the same KV cache (`kvCacheSetting`), never with one at another.
+ *
  * Conditions never change under a version: new ones get a new number, as a preset's text gets a
  * new id.
  */
-export const STANDARD_VERSION = 1;
+export const STANDARD_VERSION = 2;
 export const STANDARD_MIN_ROUNDS = 3;
 
 const SAMPLING_LABELS: Readonly<Record<keyof Sampling, string>> = {
@@ -60,17 +68,129 @@ export function standardDeviations(
   return found;
 }
 
-/** "Standard test (v1)", or what keeps the race from being one. */
+/** KV cache types that are llama.cpp's own default. */
+const DEFAULT_KV = new Set(['f16', 'fp16', 'default', 'auto']);
+
+/**
+ * The KV cache a model was loaded with, as a setting of the test: `q4_0`, `q8_0`, `MLX 8-bit` and
+ * so on, or null for the default (llama.cpp's f16, no MLX quantization, or a server that does not
+ * say). Two standard runs compare only when this is the same.
+ */
+export function kvCacheSetting(status: ModelStatus | null | undefined): string | null {
+  if (!status?.activeModel) return null;
+  const mlx = status.mlxKvQuant ?? (status.mlxKvBits ? `${status.mlxKvBits}-bit` : null);
+  return kvCacheKey(status.cacheTypeKv) ?? (mlx ? `MLX ${mlx}` : null);
+}
+
+/** A KV cache label as a Results row holds it, made comparable: null for the default. */
+export function kvCacheKey(label: string | null | undefined): string | null {
+  const kv = label?.trim().toLowerCase() ?? '';
+  return kv && !DEFAULT_KV.has(kv) ? kv : null;
+}
+
+/** "KV cache q4_0", or "the default KV cache". */
+export function kvCacheWords(setting: string | null): string {
+  return setting === null ? 'the default KV cache' : `KV cache ${setting}`;
+}
+
+/**
+ * How a machine's loaded model differs from the standard load, each as a short phrase; empty when
+ * it loaded as the standard asks, or when nothing is known of the load (a cloud model, or a race
+ * whose status could not be read). Only what the server reported counts: LM Studio and Ollama do
+ * not say whether they decode speculatively, so that cannot count against them.
+ */
+export function loadDeviations(status: ModelStatus | null | undefined): string[] {
+  if (!status?.activeModel) return [];
+  const found: string[] = [];
+  if (speculativeOn(status)) {
+    const kind = [status.speculativeType, status.specDrafterKind].filter(Boolean).join(', ');
+    found.push(`speculative decoding on (${kind})`);
+  }
+  if (status.memoryWarning) found.push(`short of memory (${status.memoryWarning})`);
+  const total = status.totalLayers;
+  const onGpu =
+    status.offloadedLayers ??
+    (status.gpuLayers !== null && status.gpuLayers >= 0 ? status.gpuLayers : null);
+  if (total !== null && total > 0 && onGpu !== null && onGpu < total) {
+    found.push(`${count(onGpu)} of ${count(total)} layers on the GPU`);
+  }
+  if (status.cpuMoeLayers) found.push(`${count(status.cpuMoeLayers)} expert layers on the CPU`);
+  const size = status.engine?.sizeBytes ?? null;
+  const inVram = status.engine?.sizeVramBytes ?? null;
+  if (size && inVram !== null && inVram < size * 0.99) {
+    found.push(`${Math.round((inVram / size) * 100)}% of the model in GPU memory`);
+  }
+  if (typeof status.batchSize === 'number') found.push(`batch size ${count(status.batchSize)}`);
+  if (typeof status.microBatchSize === 'number') {
+    found.push(`micro-batch size ${count(status.microBatchSize)}`);
+  }
+  if (status.extraArgs && status.extraArgs.length > 0) {
+    found.push(`extra server arguments (${status.extraArgs.join(' ')})`);
+  }
+  return found;
+}
+
+/**
+ * The load's deviations, and what the machine's own runs showed of it: a server that drafted
+ * tokens decoded speculatively, whatever its status said, so that counts too. It is how llama-server
+ * and an Unsloth on `auto` that turned drafting on by itself are caught.
+ */
+export function machineLoadDeviations(
+  status: ModelStatus | null | undefined,
+  runs: ReadonlyArray<Pick<RunView, 'server'>> = [],
+): string[] {
+  const found = loadDeviations(status);
+  const drafted = runs.some((run) => (run.server?.timings?.draftN ?? 0) > 0);
+  if (drafted && !found.some((text) => text.startsWith('speculative decoding'))) {
+    found.unshift('speculative decoding on (drafted tokens in the stream)');
+  }
+  return found;
+}
+
+/** Everything that keeps one machine's run of a text race from being a standard test. */
+export function runStandardDeviations(
+  config: Parameters<typeof standardDeviations>[0],
+  plan: Parameters<typeof standardDeviations>[1],
+  status: ModelStatus | null | undefined,
+  runs: ReadonlyArray<Pick<RunView, 'server'>> = [],
+): string[] {
+  return [...standardDeviations(config, plan), ...machineLoadDeviations(status, runs)];
+}
+
+/** "Standard test (v2)", or what keeps the race from being one. */
 export function standardNote(deviations: readonly string[]): string {
   return deviations.length === 0
     ? `Standard test (v${STANDARD_VERSION}): this prompt under its standard conditions, so it compares with every other standard run of it.`
     : `Not a standard test: ${deviations.join('; ')}.`;
 }
 
+/**
+ * The note under a finished race: what the request did differently, and what each machine's load
+ * did differently, by machine name. A standard race whose machines ran a quantized KV cache says
+ * so, since it compares only with standard runs at the same one.
+ */
+export function raceStandardNote(
+  request: readonly string[],
+  machines: ReadonlyArray<{ name: string; deviations: readonly string[]; kvCache?: string | null }>,
+): { standard: boolean; text: string } {
+  const loads = machines.filter((m) => m.deviations.length > 0);
+  if (request.length === 0 && loads.length === 0) {
+    const quantized = machines.filter((m) => m.kvCache);
+    const kv =
+      quantized.length === 0
+        ? ''
+        : ` KV cache: ${quantized.map((m) => `${m.kvCache} on ${m.name}`).join(', ')}, so it compares with standard runs at the same KV cache.`;
+    return { standard: true, text: `${standardNote([])}${kv}` };
+  }
+  const parts = [...request];
+  for (const m of loads) parts.push(`${m.name} loaded with ${m.deviations.join(', ')}`);
+  return { standard: false, text: standardNote(parts) };
+}
+
 /** The standard conditions of one prompt in words, for the form and the documents. */
 export function standardSummary(preset: PresetId, thinking: boolean): string {
   const label = PRESETS.find((p) => p.id === preset)?.label ?? preset;
-  return `${label}: Max tokens ${count(suggestedMaxTokens(preset, thinking))}, default sampling, cold prefill, a warm-up and at least ${STANDARD_MIN_ROUNDS} rounds.`;
+  return `${label}: Max tokens ${count(suggestedMaxTokens(preset, thinking))}, default sampling, cold prefill, a warm-up and at least ${STANDARD_MIN_ROUNDS} rounds, on a model loaded without speculative decoding and wholly in GPU memory.`;
 }
 
 /** A named set of standard tests, which fills the Suites form. */
@@ -113,6 +233,14 @@ export const STANDARD_SUITES: readonly StandardSuite[] = [
     description:
       'A small function with tests and the floating island page, thinking off and on. Needs a context of 32,768 or more.',
     presets: ['code', 'island-day-night'],
+    thinking: [OFF, ON],
+  },
+  {
+    id: 'correctness',
+    label: 'Code correctness',
+    description:
+      'HumanEval · quick, 41 Python problems graded by their hidden tests, thinking off and on: pass@1, the number other tools report. Takes a while.',
+    presets: ['humaneval-quick'],
     thinking: [OFF, ON],
   },
   {

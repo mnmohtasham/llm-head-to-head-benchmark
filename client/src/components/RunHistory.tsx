@@ -1,5 +1,6 @@
 import {
   DEFAULT_HISTORY_FILTER,
+  isStandardRun,
   formatValue,
   raceDay,
   resultsLink,
@@ -292,6 +293,16 @@ export function RunHistory({
         {anchor.kind === 'throughput' ? (
           <Toggle checked={filter.sameConcurrency} onChange={(on) => set({ sameConcurrency: on })}>
             Same requests at once ({anchor.concurrency ?? 'not known'})
+          </Toggle>
+        ) : null}
+        {chat ? (
+          <Toggle checked={filter.sameKvCache} onChange={(on) => set({ sameKvCache: on })}>
+            Same KV cache ({anchor.kvCache ?? 'default'})
+          </Toggle>
+        ) : null}
+        {isStandardRun(anchor) ? (
+          <Toggle checked={filter.standardOnly} onChange={(on) => set({ standardOnly: on })}>
+            Standard tests only
           </Toggle>
         ) : null}
       </div>

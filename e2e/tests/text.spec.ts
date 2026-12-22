@@ -514,6 +514,46 @@ test.describe('presets, prefill and pre-flight', () => {
       await expect(row.locator('.round-flags')).toHaveText('');
     }
   });
+
+  test('HumanEval asks a problem a round and grades every answer by its hidden tests', async ({
+    page,
+    request,
+  }) => {
+    for (const mock of MOCKS) {
+      await stream(request, mock, { startupMs: 5, tokenMs: 1, jitterMs: 0 });
+    }
+    await setUp(page, [MAC.name, LINUX.name], { preset: 'HumanEval · quick', thinking: false });
+    // The test sets the rounds, one per problem, and runs in latency mode.
+    const rounds = page.getByRole('textbox', { name: 'Rounds', exact: true });
+    await expect(rounds).toBeDisabled();
+    await expect(rounds).toHaveValue('41');
+    await expect(page.locator('#rounds-hint')).toContainText('One round per problem: 41');
+    await page.getByRole('button', { name: 'Start' }).click();
+    const report = page.getByTestId('pack-report');
+    await expect(report).toBeVisible({ timeout: 120_000 });
+    // The Mac stand-in writes the reference solutions, the Linux one a function that answers None.
+    const passed = (name: string) =>
+      report.locator(`tr[data-machine="${name}"] [data-testid="pack-passed"]`);
+    await expect(passed(MAC.name)).toHaveText('41 of 41');
+    await expect(passed(LINUX.name)).toHaveText('0 of 41');
+    await expect(
+      report.locator(`tr[data-machine="${LINUX.name}"] [data-status="fail"]`),
+    ).toHaveText('41');
+    await expect(page.getByTestId('pack-pair')).toContainText('unlikely to be chance');
+    const pass = page.getByTestId('compare').locator('tr[data-key="pass"]');
+    await expect(pass.locator(`td[data-machine="${MAC.name}"]`)).toContainText('100');
+    // Each problem is a round, marked for each machine.
+    await expect(page.getByTestId('round-row')).toHaveCount(41);
+    const first = page.getByTestId('round-row').first();
+    await expect(first.locator(`td[data-machine="${MAC.name}"] .grade-mark`)).toHaveAttribute(
+      'data-grade',
+      'pass',
+    );
+    await expect(first.locator(`td[data-machine="${LINUX.name}"] .grade-mark`)).toHaveAttribute(
+      'data-grade',
+      'fail',
+    );
+  });
 });
 
 test.describe('telemetry', () => {
@@ -708,6 +748,10 @@ test.describe('one machine', () => {
     const row = (label: string) => table.getByRole('row', { name: new RegExp(`^${label}`) });
     await expect(table.getByTestId('speculative')).toContainText('Speculative decoding was on');
     await expect(table.getByTestId('prompt-cache')).toContainText('12 of');
+    // Drafted tokens keep the race from being a standard test, whatever the status said.
+    await expect(page.getByTestId('standard-note')).toContainText(
+      `${LINUX.name} loaded with speculative decoding on (drafted tokens in the stream)`,
+    );
     await expect(
       row('Speculative drafts accepted').locator('td[data-column="reported"]'),
     ).toHaveText(/^\d+ of \d+ \(60%\)$/);

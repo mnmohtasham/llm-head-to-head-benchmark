@@ -41,10 +41,21 @@ It protects against:
   and can connect to nothing but the public module CDNs it may load scripts from. The app accepts
   messages only from its own frames and treats every field as untrusted.
 
+- **Graded code**: a HumanEval answer's Python runs in Pyodide (CPython compiled to WebAssembly),
+  in a child process started with Node's permission model (`--permission`: reads of Pyodide's own
+  files only, no writes, no child processes, workers or addons), with
+  `--disallow-code-generation-from-strings`, an empty environment, the Python-to-JavaScript
+  modules unregistered and the network globals removed, and a 10-second limit that kills it. The
+  tests in `server/test/grader.test.ts` try the known ways out: files, processes, sockets, the `js`
+  module, `run_js` and the Function constructor.
+
 It does not protect against:
 
 - **What a model's page does inside its sandbox.** It can use your processor and graphics card
   until you press **Stop**, and it can load any script the public module CDNs serve.
+- **Graded code that finds a new way into JavaScript.** Node 22's permission model has no network
+  rule, so such code could make network connections from the controller, though it still could
+  read no file of yours and write none. Grade answers only from servers you control.
 
 - **Someone who can read your network traffic.** The app and the local servers speak plain HTTP on
   your network, so passwords and API keys can be read in transit there. For access from outside,

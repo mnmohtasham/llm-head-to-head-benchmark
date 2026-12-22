@@ -632,6 +632,10 @@ const HEADLINES: Record<string, { noun: string; win: (winner: string, ratio: str
       noun: 'Energy efficiency',
       win: (w, r) => `${w} gets ${r}× more tokens per joule`,
     },
+    pass: {
+      noun: 'Tests passed',
+      win: (w) => `${w} solves more problems, a gap the paired test says is not chance`,
+    },
     rtf: { noun: 'Transcription speed', win: (w, r) => `${w} transcribes ${r}× faster` },
     wer: { noun: 'Accuracy', win: (w, r) => `${w} makes ${r}× fewer word errors` },
     joulesPerMinute: {

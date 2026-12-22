@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SAMPLING } from '../src/chat';
+import { isPack } from '../src/packs';
 import { suggestedMaxTokens } from '../src/presets';
 import { DEFAULT_PLAN } from '../src/session';
 import {
@@ -39,7 +40,7 @@ describe('the standard conditions', () => {
     ).toEqual([]);
     // More rounds than the least are still standard.
     expect(standardDeviations(standard, { rounds: 10, warmup: true })).toEqual([]);
-    expect(standardNote([])).toContain('Standard test (v1)');
+    expect(standardNote([])).toContain('Standard test (v2)');
   });
 
   it('name each way a race differs', () => {
@@ -88,9 +89,13 @@ describe('the standard suites', () => {
       expect(parsed.success, suite.id).toBe(true);
       if (parsed.success) expect(suiteSize(parsed.data)).toBeLessThanOrEqual(MAX_SUITE_RACES);
     }
+    // Full is every single prompt; the graded packs have a suite of their own.
     expect(STANDARD_SUITES.find((s) => s.id === 'full')?.presets).toHaveLength(
-      SUITE_PRESET_IDS.length,
+      SUITE_PRESET_IDS.filter((id) => !isPack(id)).length,
     );
+    expect(STANDARD_SUITES.find((s) => s.id === 'correctness')?.presets).toEqual([
+      'humaneval-quick',
+    ]);
   });
 
   it('give every race the Max tokens of its own prompt and thinking setting', () => {

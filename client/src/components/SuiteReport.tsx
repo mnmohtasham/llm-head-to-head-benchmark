@@ -1,12 +1,16 @@
 import {
   comboLabel,
+  formatValue,
   suiteColumns,
   suiteCsv,
   suiteIndex,
   suiteIndexCsv,
   suiteLabel,
   suiteRows,
+  suiteScore,
+  suiteScoreCsv,
   type Suite,
+  type SuiteScore,
   type SuiteRace,
   type SuiteState,
 } from '@duel/shared';
@@ -86,6 +90,7 @@ export function SuiteReport({ suite }: { suite: Suite }) {
   const s = suite.settings;
   // While races are still to come the index would move with each one.
   const index = suite.state === 'running' ? null : suiteIndex(suite);
+  const score = suite.state === 'running' ? null : suiteScore(suite);
   return (
     <section
       className="panel suite-report"
@@ -202,6 +207,7 @@ export function SuiteReport({ suite }: { suite: Suite }) {
           ? ' Time to first token and decode speed are the machines’ servers’ own numbers (“server”) where every machine in that race reported them, otherwise Model Duel’s measurement for all of them (“Model Duel”).'
           : ''}
       </p>
+      {score ? <SuiteScorePanel score={score} /> : null}
       {index ? (
         <div className="suite-index" data-testid="suite-index">
           <h3 className="section-title">Suite index</h3>
@@ -265,6 +271,15 @@ export function SuiteReport({ suite }: { suite: Suite }) {
         >
           Download CSV
         </button>
+        {score ? (
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={() => downloadCsv(suite, suiteScoreCsv(score), '-score')}
+          >
+            Download score CSV
+          </button>
+        ) : null}
         {index ? (
           <button
             type="button"
@@ -276,5 +291,78 @@ export function SuiteReport({ suite }: { suite: Suite }) {
         ) : null}
       </div>
     </section>
+  );
+}
+
+const BASIS: Record<'server' | 'measured' | 'mixed', string> = {
+  server: 'server',
+  measured: 'Model Duel',
+  mixed: 'server and Model Duel',
+};
+
+/**
+ * Each machine's own numbers over the whole suite, as geometric means in the metrics' units, and
+ * whether they compare with the same standard suite run on another day or machine.
+ */
+function SuiteScorePanel({ score }: { score: SuiteScore }) {
+  return (
+    <div className="suite-index" data-testid="suite-score">
+      <h3 className="section-title">
+        Suite score
+        {score.standard ? ` · ${score.standard.label}, standard v${score.version}` : ''}
+      </h3>
+      <div className="table-scroll">
+        <table className="metrics-table">
+          <thead>
+            <tr>
+              <th scope="col">Machine</th>
+              {score.metrics.map((metric) => (
+                <th key={metric.key} scope="col" className="num">
+                  {metric.label}
+                  <span className="cell-detail">{plural(metric.races, 'race', 'races')}</span>
+                </th>
+              ))}
+              <th scope="col">Compares over time</th>
+            </tr>
+          </thead>
+          <tbody>
+            {score.rows.map((row) => (
+              <tr
+                key={row.machine.id}
+                data-machine={row.machine.name}
+                data-comparable={row.comparable}
+                style={{ '--machine': row.machine.color } as CSSProperties}
+              >
+                <th scope="row" className="suite-machine">
+                  {row.machine.name}
+                  <span className="cell-detail">
+                    {row.kvCache ? `KV cache ${row.kvCache}` : 'default KV cache'}
+                  </span>
+                </th>
+                {row.cells.map((cell, i) => {
+                  const metric = score.metrics[i];
+                  return (
+                    <td key={metric?.key ?? i} className="num" data-metric={metric?.key}>
+                      {cell.value === null || !metric ? '—' : formatValue(cell.value, metric.unit)}
+                      {cell.basis ? <span className="cell-detail">{BASIS[cell.basis]}</span> : null}
+                    </td>
+                  );
+                })}
+                <td data-testid="suite-score-comparable">
+                  {row.comparable ? 'Yes' : `No: ${row.why.join('; ')}`}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="field-hint">
+        Each machine&apos;s own numbers over the suite&apos;s races, as a geometric mean, so a long
+        prompt&apos;s large numbers do not outweigh a short one&apos;s. Unlike the index it needs no
+        other machine, so a score compares with the same standard suite&apos;s score from another
+        day or another machine, as long as both say Yes, ran the same KV cache and come from the
+        same kind of numbers (server or Model Duel).
+      </p>
+    </div>
   );
 }

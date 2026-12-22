@@ -4,6 +4,7 @@ import type { LmStats } from './lmstudio';
 import { z } from 'zod';
 import { PRESET_IDS, withNonce } from './presets';
 import type { RunEnergy, TelemetrySample } from './telemetry';
+import { isPack, type RunGrade } from './packs';
 import type { ImageResult } from './images';
 import type { TranscriptionResult } from './transcribe';
 import { detailOf } from './probe';
@@ -472,6 +473,10 @@ export const textConfigSchema = z
   .refine((config) => config.preset !== 'custom' || config.prompt.length > 0, {
     message: 'Write a prompt.',
     path: ['prompt'],
+  })
+  .refine((config) => !isPack(config.preset) || config.mode === 'latency', {
+    message: 'A graded test runs in latency mode: each answer is graded on its own.',
+    path: ['mode'],
   });
 export type TextConfig = z.infer<typeof textConfigSchema>;
 
@@ -578,6 +583,21 @@ export interface RunView {
   image: ImageResult | null;
   /** Throughput mode: every request of the batch, added up; null in latency mode. */
   throughput: ThroughputResult | null;
+  /** A graded pack's round: how the answer did against the problem's hidden tests. */
+  grade?: RunGrade | null;
+  /** The island prompts: the code check's score of the answer, worked out when the round ended. */
+  codeCheck?: RunCodeCheck | null;
+}
+
+/** The code check of an answer, as kept with the run. */
+export interface RunCodeCheck {
+  /** Out of 100, as the Code check shows it. */
+  score: number;
+  delivery: number;
+  craft: number;
+  /** Parts of the brief the code mentions, out of `briefTotal`; null for no brief. */
+  brief: number | null;
+  briefTotal: number | null;
 }
 
 export interface RunTelemetry {

@@ -209,6 +209,19 @@ test('a standard suite gives each prompt its own Max tokens, and sums the suite 
   const csv = await readFile(await (await download).path(), 'utf8');
   expect(csv.split('\n')[0]).toMatch(/^Machine,.*index \(%\)/);
 
+  // The score: each machine's own numbers, in their units. It follows a machine over time only for
+  // a standard suite run as one, and this run cut its rounds short, so it says why not.
+  const score = page.getByTestId('suite-score');
+  await expect(score.getByRole('row')).toHaveCount(3);
+  await expect(score.locator('td[data-metric="decode"]').first()).toContainText('tok/s');
+  await expect(score.getByTestId('suite-score-comparable').first()).toHaveText(
+    /^No: not one of the standard suites/,
+  );
+  const scoreDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download score CSV' }).click();
+  const scoreCsv = await readFile(await (await scoreDownload).path(), 'utf8');
+  expect(scoreCsv.split('\n')[0]).toContain('(tok/s, geometric mean)');
+
   // A race of the suite is not a standard test here, since the test cut its rounds short.
   await rows(page)
     .first()

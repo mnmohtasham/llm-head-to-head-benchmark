@@ -81,6 +81,30 @@ describe('the result file', () => {
     });
   });
 
+  it('says for each machine whether its run was a standard test, and why not', () => {
+    const s = session();
+    const second = s.provenance[1];
+    if (second?.statusBefore) {
+      second.statusBefore = {
+        ...second.statusBefore,
+        speculativeType: 'mtp',
+        cacheTypeKv: 'q4_0',
+        extraArgs: ['--mmproj', '/home/mani/models/mmproj.gguf'],
+      };
+    }
+    const result = buildResult(s, generator);
+    expect(result.machines.map((m) => m.standard?.version)).toEqual([2, 2]);
+    const [first, other] = result.machines.map((m) => m.standard);
+    // The test session asks for a custom prompt, so neither is standard; the second loaded off too.
+    expect(first?.met).toBe(false);
+    expect(other?.deviations).toContain('speculative decoding on (mtp)');
+    // The KV cache is a setting of the test, kept beside the verdict rather than in it.
+    expect(other?.deviations.join()).not.toContain('KV cache');
+    expect([first?.kvCache, other?.kvCache]).toEqual([null, 'q4_0']);
+    // A path in the load's arguments is a local file path, and leaves the file.
+    expect(JSON.stringify(other?.deviations)).not.toContain('/home/mani');
+  });
+
   it('leaves out addresses, notes and home folders, but keeps prompts and answers', () => {
     const result = buildResult(session(), generator);
     const text = JSON.stringify(result);

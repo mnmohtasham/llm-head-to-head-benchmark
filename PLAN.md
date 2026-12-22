@@ -1,6 +1,6 @@
 # Model Duel v2: build plan
 
-Status: draft v2.26, 2026-11-29. Supersedes the v1 "Model Duel" text. Build order: ROADMAP.md.
+Status: draft v2.28, 2026-12-20. Supersedes the v1 "Model Duel" text. Build order: ROADMAP.md.
 Unsloth facts below were verified against the Unsloth Studio backend source
 (`studio/backend` in unslothai/unsloth, commit f9bffe2, 2026-09-24) and the public docs.
 Re-verify them with the probe (section 3.1) against the versions actually installed.
@@ -20,7 +20,7 @@ median or average (phase 16), in sections 5 and 6. v2.16 sends runs to a public 
 its agent (phase 19), at Mani's request. v2.19 packages the controller for Docker (phase 20), in
 sections 3 and 8, and records how far output length moves between rounds, in section 5. v2.20
 makes it ready for production and open source (phase 21): an optional password and the security
-measures in section 3, test servers that only the tests start in section 9, and no demo. v2.25 adds the code check, the page preview and the coding test preset (phase 24), in sections 4.1, 6 and 7. v2.26 (phase 25) adds the standard conditions of a test in section 5.16, standard suites and the suite index in section 7.4, and what a sweep for defects changed in sections 3 and 8. v2.21 makes LLM Bench the only results service, in section 7.3. v2.22 makes headlines use the servers' own numbers and sends only runs with a standard prompt, in sections 5 and 7.3. v2.23 (phase 22) adds Ollama and OpenAI-compatible machines in section 2.9, comparing runs and a machine's history in section 7.2, benchmark suites in section 7.4, and what a review of timing, size, shutdown and security changed, in sections 3 and 8. v2.24 (phase 23) adds Unsloth's KV cache, speculative decoding, vision and llama-server load settings, verified against the installed Unsloth Studio 2026.11.3 backend, in section 2.3, the comparisons they need in section 5, and forms that remember their settings in section 7.
+measures in section 3, test servers that only the tests start in section 9, and no demo. v2.25 adds the code check, the page preview and the coding test preset (phase 24), in sections 4.1, 6 and 7. v2.28 (phase 27) adds graded HumanEval packs, the code grader's sandbox and the code check score kept with each run, in sections 5.17 and 8. v2.27 (phase 26) makes the standard conditions version 2, with how the model was loaded, adds a per-machine verdict to result files, a busy-GPU round flag, a standard-only history and a suite score that does not depend on the other machines, in sections 5.16 and 7.4. v2.26 (phase 25) adds the standard conditions of a test in section 5.16, standard suites and the suite index in section 7.4, and what a sweep for defects changed in sections 3 and 8. v2.21 makes LLM Bench the only results service, in section 7.3. v2.22 makes headlines use the servers' own numbers and sends only runs with a standard prompt, in sections 5 and 7.3. v2.23 (phase 22) adds Ollama and OpenAI-compatible machines in section 2.9, comparing runs and a machine's history in section 7.2, benchmark suites in section 7.4, and what a review of timing, size, shutdown and security changed, in sections 3 and 8. v2.24 (phase 23) adds Unsloth's KV cache, speculative decoding, vision and llama-server load settings, verified against the installed Unsloth Studio 2026.11.3 backend, in section 2.3, the comparisons they need in section 5, and forms that remember their settings in section 7.
 
 ## 0. Decisions so far
 
@@ -911,6 +911,46 @@ and the preview says why. The "include my prompt" option is gone.
     (`variation`, standard deviation over the mean), and above `NOISY_CV` (5 percent) the word
     "noisy". Conditions never change under a version.
 
+    Version 2 (phase 26) adds the load, judged per machine by `loadDeviations(status)` from the
+    status read just before the race (`provenance.statusBefore`), so old races are judged too:
+    speculative decoding off (`speculativeOn`, a fallback counts as off, and drafted tokens in a
+    run's timings count as on: `machineLoadDeviations`), no layers off the GPU (`offloadedLayers`, else a non-negative
+    `gpuLayers`, against `totalLayers`), no CPU expert layers, Ollama's whole model in VRAM, no
+    batch or micro-batch size and no extra llama-server arguments. Only reported fields count, so
+    LM Studio, vLLM and SGLang runs are judged on the request alone. `runStandardDeviations` joins
+    both lists for a Results row; result files carry `machines[].standard` = `{version, met,
+    deviations}` with paths redacted (optional, so `formatVersion` stays 1). With telemetry on and
+    a pause of at least 1.5 s, a round is flagged `busy` when the median GPU use read between
+    half a second into the pause and the request is 25 percent or more (`busyFlags`). A server test
+    holds a hash of every standard prompt's text, so a change under an id fails it. The KV cache
+    is a setting of the test, as thinking is (Mani's choice, 2026-12-20, since a q4_0 cache is
+    how his 27B models fit): `kvCacheSetting(status)` (null for unset or f16) goes beside the
+    verdict in result files (`standard.kvCache`), the race note names a quantized one, History
+    has `sameKvCache` (on by default, `kvCacheKey` folds f16 into the default), and a suite score
+    is `comparable` only with one KV cache over its races (`SuiteScoreRow.kvCache`).
+
+17. Graded packs (phase 27, `shared/src/packs.ts`, `server/src/packs.ts`, `server/src/grader.ts`).
+    `humaneval` (164 problems) and `humaneval-quick` (`HUMANEVAL_QUICK`, every fourth from 0, 41)
+    are presets whose race has a round per problem: `SessionManager.start` sets `plan.rounds` to
+    the pack's size and `roundConfig` puts the round's problem into `config.prompt`, as
+    `codePrompt` (EvalPlus's chat instruction). Latency mode only (`textConfigSchema`). When a
+    round ends, before the settle pause, `judgeRound` keeps each done run's `codeCheck` (the code
+    check's score, for any answer with code) and, for a pack, its `grade` from `gradeAnswer`:
+    `gradingProgram` takes the last Python block that defines the entry point (else the last
+    Python block, else a bare `def`), adds the problem's import lines and, for a body, its
+    signature, and splits into `setup` and `check`. `CodeGrader` sends them, one at a time, to
+    `server/grader/sandbox.mjs` in a child process: `node --permission --allow-fs-read=<pyodide>/*
+    --allow-fs-read=<script> --disallow-code-generation-from-strings`, `env: {}`; Pyodide's
+    `process.binding('constants')` is shimmed, `js` and `pyodide_js` unregistered, network and
+    process globals deleted, and builtins and `sys.modules` restored after each job. A raise in
+    `setup` is `error`, in `check` `fail`; 10 s kills and restarts the sandbox (`timeout`); a
+    sandbox that cannot start gives `unavailable`, which `counted: false` keeps out of the rate.
+    The `pass` metric (`passFail`) is 100 or 0 a run, summed up by its mean whatever the plan's
+    statistic, and judged by `pairedGate` (exact McNemar, p < 0.05, reason `test`) instead of the
+    noise gate; `optional` metrics (`pass`, `codeScore`) are left out of a race with no values, out
+    of suites without a pack, and out of LLM Bench records. `packSummary` gives pass@1 with a
+    Wilson interval per machine and the paired split. LLM Bench is not sent pack races.
+
 ### 7.4 Benchmark suites
 
 Since phase 25 a suite request has `standardMaxTokens` (false in earlier files): with it, each race
@@ -924,6 +964,16 @@ above zero gives each machine the ratio of its number to the best machine's (the
 lower-is-better metric), and the index is the geometric mean of a machine's ratios, times 100. The
 geometric mean is the only mean of normalised numbers whose ranking does not depend on the
 reference machine, which is why SPEC uses it. `suiteIndexCsv` exports it.
+
+The index moves when a machine joins or leaves, so since phase 26 `suiteScore(suite)` sums each
+machine up on its own: per headline metric, the geometric mean of the machine's numbers above zero
+over the races, in the metric's unit, with the races counted and whether they were the servers'
+numbers, Model Duel's or both. A row `comparable` holds when `standardSuiteOf(settings)` names a
+standard suite (the same prompts and thinking settings as one of `STANDARD_SUITES` in any order,
+`standardMaxTokens`, latency, cold prefill, a warm-up, at least 3 rounds, medians), every race
+finished for the machine, and every race's `standardDiff` for it is empty; `why` lists what fails.
+`SuiteMachineResult.standardDiff` is saved from now on (absent before, which counts as unknown).
+`SuiteSummary.standard` is the standard suite's label. `suiteScoreCsv` exports the score.
 
 
 A suite queues a matrix of text races and runs them unattended, one after another. Its axes are

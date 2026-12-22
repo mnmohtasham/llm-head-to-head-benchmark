@@ -45,6 +45,7 @@ sharing results, for example on a public results website. The app's own session 
 | `software` | Unsloth, Unsloth Studio and llama.cpp versions. |
 | `state` | What the machine's own routes said: `textBefore`/`textAfter` (the chat model's status), `sttBefore`/`sttAfter`, `imageBefore`/`imageAfter`, `restore` (the chat model loaded again after an image race) and `agent`, which is always `null`. Each is `null` when it does not apply. |
 | `request` | The exact request body the machine received, without keys: for a cloud model, the body of the provider's own API. |
+| `standard` | Text races: `version` of the standard conditions that judged the run (2 since Model Duel 2.6), `met` (true for a standard test), `deviations`, what kept it from being one, in the request and in how the model was loaded, and `kvCache`, the KV cache type as a setting of the test (`q4_0`, `MLX 8-bit`; null for the default), since standard runs compare only at the same one. Null for the other workloads; absent in files written before 2.6. |
 | `setup` | The report's setup table for this machine: `key`, `label`, `value` and `differs` (true when a setting that matters differs between the machines). |
 
 ## Rounds and runs
@@ -67,6 +68,8 @@ their requests left), `nonce` (the fresh line that opened a cold-prefill prompt)
 | `text` | Text runs: `reasoning` (the thinking) and `answer`. |
 | `telemetry` | Hardware samples around the run and the energy they add up to (`energy`), when telemetry was on. |
 | `timeline` | Text runs: `[ms since the request, tokens so far, 1 while thinking]`. |
+| `grade` | Graded tests (HumanEval): `pack`, `item` (the problem, such as `HumanEval/12`), `status` (`pass`, `fail`, `error`, `timeout`, `no-code`, or `unavailable` when the grader could not run), `counted`, `passed`, `detail` (the end of the error) and `ms`. Null or absent otherwise. |
+| `codeCheck` | An answer with code: the code check's `score` out of 100, its `delivery` and `craft` parts, and for the island prompts `brief` of `briefTotal` parts mentioned. Null or absent otherwise. |
 | `events` | Text runs: every streamed event, compact, as `[ms, read, "r" or "c", text]` for tokens and `[ms, read, event]` otherwise, with `headersAtMs` and `endAtMs`. Enough to recompute every client metric. |
 
 ## Metrics by kind
@@ -96,6 +99,11 @@ than the runner-up's, or their round-to-round ranges do not
 overlap (at least two rounds each); otherwise `tie`, or `none` with fewer than two machines.
 `leader` and `runnerUp` are machine indexes, `ratio` is "times better", and `reason` is `gap` or
 `ranges`. Failed rounds and the warm-up never count.
+
+`pass` (Tests passed, graded tests only) is a pass or fail a round, 100 or 0, so its statistic is
+always the mean, which is pass@1. Its verdict is `win` with `reason` `test` only when an exact
+McNemar test on the rounds both machines were graded on gives `p` below 0.05; `p` is in the
+verdict. `pass` and `codeScore` appear only in races that have them.
 
 ## Privacy
 

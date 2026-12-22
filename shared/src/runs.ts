@@ -16,7 +16,7 @@ import {
 } from './session';
 import { runsOf, sessionStats, statisticWord, type Statistic } from './stats';
 import { DEFAULT_SAMPLING } from './chat';
-import { standardDeviations } from './standard';
+import { kvCacheKey, runStandardDeviations } from './standard';
 
 /**
  * One row per machine per race, for the Results tab: what the machine was, what it ran and how,
@@ -83,8 +83,9 @@ export interface DeviceRun {
   thinking: string | null;
   maxTokens: number | null;
   /**
-   * For a text race, how it differs from the standard test of its prompt; empty when it is one.
-   * Null for the other workloads, which have no standard yet.
+   * For a text race, how this machine's run differs from the standard test of its prompt, in what
+   * it was asked and in how its model was loaded; empty when it is one. Null for the other
+   * workloads, which have no standard yet.
    */
   standardDiff: string[] | null;
   concurrency: number | null;
@@ -286,7 +287,9 @@ export function deviceRuns(session: StoredSession | SessionView): DeviceRun[] {
         metrics[row.key] = counted(done.map((run) => run.client?.finishReason ?? run.state));
         means[row.key] = metrics[row.key] ?? null;
       } else {
-        metrics[row.key] = row.summaries[i]?.median ?? null;
+        // A pass rate is an average whatever the statistic: a median of passes and fails is 0 or 100.
+        metrics[row.key] =
+          (row.passFail ? row.summaries[i]?.mean : row.summaries[i]?.median) ?? null;
         means[row.key] = row.summaries[i]?.mean ?? null;
       }
       if (row.verdict.kind === 'win' && row.verdict.leader === i) wins.push(row.key);
@@ -380,7 +383,9 @@ export function deviceRuns(session: StoredSession | SessionView): DeviceRun[] {
       prefill: text ? text.prefill : null,
       thinking,
       maxTokens: text ? text.maxTokens : null,
-      standardDiff: text ? standardDeviations(text, view.plan) : null,
+      standardDiff: text
+        ? runStandardDeviations(text, view.plan, chatModel ? status : null, chatModel ? runs : [])
+        : null,
       concurrency: text && text.mode === 'throughput' ? text.concurrency : null,
       settings,
 
@@ -834,12 +839,14 @@ export function runColumns(view: RunsView, statistic: Statistic = 'median'): Run
               r.standardDiff === null
                 ? '—'
                 : r.standardDiff.length === 0
-                  ? 'Yes'
+                  ? kvCacheKey(r.kvCache)
+                    ? `Yes, at KV cache ${r.kvCache}`
+                    : 'Yes'
                   : `No: ${r.standardDiff.join('; ')}`,
             numeric: false,
             filter: true,
             initial: false,
-            hint: 'The prompt under its standard conditions: its own Max tokens, default sampling, cold prefill, a warm-up and at least 3 rounds. Only standard runs of one prompt compare like for like.',
+            hint: 'The prompt under its standard conditions (version 2): its own Max tokens, default sampling, cold prefill, a warm-up and at least 3 rounds, on a model loaded without speculative decoding, wholly in GPU memory and with the default batch sizes. The KV cache is a setting of the test, as thinking is: only standard runs of one prompt at the same KV cache compare like for like.',
           },
         ] satisfies RunColumn[])
       : []),

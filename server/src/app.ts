@@ -11,6 +11,7 @@ import { AudioStore } from './audio';
 import { SECURITY_HEADERS } from './headers';
 import { LiveStreams } from './live';
 import { registerAuth } from './auth';
+import { CodeGrader, DEFAULT_GRADER, type GraderOptions } from './grader';
 import { ImageStore } from './imagestore';
 import { chatRestorer } from './restore';
 import { ResultStore } from './results';
@@ -64,6 +65,8 @@ export interface AppOptions {
   trustProxy?: boolean | string;
   /** The clock sessions expire by; tests move it. */
   clock?: () => number;
+  /** The code grader's time limits; tests shorten them. */
+  grader?: GraderOptions;
 }
 
 /** Log paths that could carry a key, blanked even if a future change logs them by mistake. */
@@ -272,6 +275,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       if (written > 0) app.log.info({ written }, 'wrote result files for earlier races');
     })
     .catch((error: unknown) => app.log.error({ err: error }, 'could not write earlier results'));
+  const grader = new CodeGrader(options.grader ?? DEFAULT_GRADER);
   const sessions = new SessionManager({
     machines: store,
     sessions: sessionStore,
@@ -283,6 +287,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     images,
     results,
     restoreText: chatRestorer({ catalog, loads, store }),
+    grader,
   });
   racing = () => sessions.racing();
   racingOn = (id) => sessions.racingOn(id);
@@ -332,6 +337,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   app.addHook('onClose', async () => {
     await backfilled;
     await loads.close();
+    await grader.close();
     telemetry.close();
   });
 

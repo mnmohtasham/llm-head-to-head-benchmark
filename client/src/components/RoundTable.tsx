@@ -1,4 +1,4 @@
-import { roundTable, type SessionView } from '@duel/shared';
+import { GRADE_LABELS, roundTable, type SessionView } from '@duel/shared';
 import type { CSSProperties } from 'react';
 
 /**
@@ -62,8 +62,22 @@ export function RoundTable({
                   </th>
                   {machines.map((machine, i) => {
                     const [first, speed, rtt] = row.cells.slice(i * 3, i * 3 + 3);
+                    const grade =
+                      index < 0
+                        ? null
+                        : (session.rounds[index]?.runs.find((run) => run.machineId === machine.id)
+                            ?.grade ?? null);
                     return (
                       <td key={machine.id} data-machine={machine.name}>
+                        {grade ? (
+                          <span
+                            className="grade-mark"
+                            data-grade={grade.status}
+                            title={`${grade.item}: ${GRADE_LABELS[grade.status]}`}
+                          >
+                            {grade.passed ? '✓' : '✗'}{' '}
+                          </span>
+                        ) : null}
                         {[first?.text, speed?.text].filter((part) => part).join(' · ')}
                         {rtt?.text ? <span className="cell-detail">{rtt.text}</span> : null}
                       </td>

@@ -472,6 +472,8 @@ describe('pre-flight and presets', () => {
       'island-large',
       'island-day-night',
       'fixed-length',
+      'humaneval-quick',
+      'humaneval',
     ]);
     const long = presets.find((p) => p.id === 'long-32k');
     expect(long?.words).toBeGreaterThan(25_000);
