@@ -17,7 +17,6 @@ import {
   type SessionProgress,
   type SessionView,
   type Statistic,
-  type Workload,
 } from '@duel/shared';
 import { memo, useCallback, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { fieldNumber } from '../fields';
@@ -322,7 +321,7 @@ export const PreflightPanel = memo(function PreflightPanel({
   notes?: PreflightIssue[];
   /** A button or note after an issue, such as a shortcut that fixes it. */
   action?: (issue: PreflightIssue) => ReactNode;
-  /** What an all-clear means for this workload. */
+  /** What an all-clear means for this race. */
   clear: string;
   details: string;
   raceAnyway: boolean;
@@ -412,27 +411,15 @@ export const PreflightPanel = memo(function PreflightPanel({
 });
 
 /** A line about where a running session is. */
-function progressText(workload: Workload, progress: SessionProgress, rounds: number): string {
+function progressText(progress: SessionProgress, rounds: number): string {
   const round = progress.round === null ? '' : `round ${progress.round + 1} of ${rounds}`;
   switch (progress.phase) {
     case 'preparing':
-      return workload === 'transcribe'
-        ? 'Reading each machine’s speech-to-text…'
-        : workload === 'image'
-          ? 'Reading each machine’s image and chat models…'
-          : 'Reading each machine’s model…';
+      return 'Reading each machine’s model…';
     case 'baseline':
       return 'Reading idle power before the first request…';
-    case 'loading':
-      return `Loading the ${workload === 'image' ? 'image' : 'speech'} model where it is not in memory${round ? `, before ${round}` : ''}. Load time is kept apart.`;
-    case 'restoring':
-      return 'Loading each machine’s chat model again…';
     case 'warmup':
-      return workload === 'transcribe'
-        ? 'Warm-up: five seconds of audio per machine, not counted.'
-        : workload === 'image'
-          ? 'Warm-up: a two-step image per machine, not counted.'
-          : 'Warm-up: one short request per machine, not counted.';
+      return 'Warm-up: one short request per machine, not counted.';
     case 'rtt':
       return `Measuring round trips before ${round}.`;
     case 'settling':
@@ -461,7 +448,7 @@ export function ProgressLine({
   if (session && running) {
     return (
       <p className="race-progress" role="status" data-testid="race-progress">
-        {progressText(session.workload, session.progress, session.plan.rounds)}
+        {progressText(session.progress, session.plan.rounds)}
         {reconnecting ? (
           <span className="race-reconnecting" data-testid="race-reconnecting">
             {' '}
@@ -526,9 +513,7 @@ export function RaceReport({
         )
       ) : null}
       {!running && counted ? <Scoreboard session={session} /> : null}
-      {!running && counted && session.workload === 'text' ? (
-        <StandardNote session={session} />
-      ) : null}
+      {!running && counted ? <StandardNote session={session} /> : null}
       {!running && counted ? <PackReport session={session} /> : null}
       {!running && round && counted ? (
         <RaceCharts session={session} round={round} label={label} />
@@ -591,7 +576,6 @@ export { BlindVote };
  * model was loaded, as its status read just before the race.
  */
 function StandardNote({ session }: { session: SessionView }) {
-  if (session.workload !== 'text') return null;
   const note = raceStandardNote(
     standardDeviations(session.config, session.plan),
     session.machines.map((machine) => {

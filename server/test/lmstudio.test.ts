@@ -136,7 +136,7 @@ describe('an LM Studio machine', () => {
     expect(view).toMatchObject({ baseUrl: 'http://192.168.99.240:1234', server: 'lmstudio' });
   });
 
-  it('is probed as LM Studio: reachable, no token needed, its loaded model, no STT or images', async () => {
+  it('is probed as LM Studio: reachable, no token needed, its loaded model', async () => {
     const probed = await ctx.app.inject({
       method: 'POST',
       url: `/api/machines/${lmId}/probe`,
@@ -150,7 +150,6 @@ describe('an LM Studio machine', () => {
       status: 'ok',
       summary: 'qwen/qwen3.8-27b Q4_K_M loaded · 3 downloaded',
     });
-    expect(report.capabilities.stt.status).toBe('missing');
     expect(report.capabilities.telemetry.status).toBe('missing');
     expect(report.text).toMatchObject({ contextLength: 8192, slots: 4, backend: 'gguf' });
 

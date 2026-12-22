@@ -1,21 +1,12 @@
 import {
-  imagePreflightIssues,
   newNonce,
   preflightIssues,
-  transcribePreflightIssues,
   withNonce,
-  type ImageConfig,
-  type ImagePreflightMachine,
   type PreflightMachine,
   type PreflightResult,
-  type SttPreflightMachine,
   type TextConfig,
-  type TranscribeConfig,
 } from '@duel/shared';
-import { describeAudio, type AudioStore } from './audio';
-import { imageFilesOnDisk, readImageStatus } from './imagegen';
 import { readModelStatus } from './models';
-import { readSttStatus } from './stt';
 import { resolvePrompt } from './presets';
 import type { StoredMachine } from './store';
 import { UnslothClient } from './unsloth';
@@ -139,102 +130,5 @@ export async function runPreflight(
     issues: preflightIssues(entries, config),
     promptTokens: Object.fromEntries(entries.map((e) => [e.id, e.promptTokens])),
     promptWords: prompt.split(/\s+/).filter(Boolean).length,
-  };
-}
-
-/** The checks for a transcription race: each machine's speech-to-text, and the audio itself. */
-export async function runTranscribePreflight(
-  machines: readonly StoredMachine[],
-  config: TranscribeConfig,
-  isLoading: (machineId: string) => boolean,
-  store: AudioStore,
-): Promise<PreflightResult> {
-  const [audio, entries] = await Promise.all([
-    describeAudio(config.audio, store),
-    Promise.all(
-      machines.map(async (machine): Promise<SttPreflightMachine> => {
-        const base = { id: machine.id, name: machine.name };
-        if (isLoading(machine.id)) return { ...base, stt: null, error: null, loading: true };
-        const read = await readSttStatus(machine);
-        return { ...base, stt: read.status, error: read.error, loading: false };
-      }),
-    ),
-  ]);
-  const issues = transcribePreflightIssues(entries, config);
-  if (typeof audio === 'string')
-    issues.unshift({ level: 'error', code: 'audio', machineId: null, text: audio });
-  return {
-    checkedAt: new Date().toISOString(),
-    issues,
-    promptTokens: {},
-    promptWords: 0,
-    audio: typeof audio === 'string' ? null : audio,
-  };
-}
-
-/** Apple Silicon, CUDA or ROCm, from a machine's last probe, for spotting platform differences. */
-export function platformName(
-  report: { platform: { os: string | null; backend: string | null } } | null,
-): string | null {
-  const text = `${report?.platform.os ?? ''} ${report?.platform.backend ?? ''}`.toLowerCase();
-  if (/mps|mlx|metal|macos|darwin/.test(text)) return 'Apple Silicon';
-  if (/rocm|hip/.test(text)) return 'ROCm';
-  if (/cuda/.test(text)) return 'CUDA';
-  return null;
-}
-
-/**
- * The checks for an image race: each machine's image routes and resident model, whether the
- * files are on disk, and which chat model the load will push out.
- */
-export async function runImagePreflight(
-  machines: readonly StoredMachine[],
-  config: ImageConfig,
-  isLoading: (machineId: string) => boolean,
-  platformOf: (machineId: string) => string | null,
-): Promise<PreflightResult> {
-  const entries: ImagePreflightMachine[] = await Promise.all(
-    machines.map(async (machine) => {
-      const base = { id: machine.id, name: machine.name, platform: platformOf(machine.id) };
-      if (isLoading(machine.id)) {
-        return {
-          ...base,
-          error: null,
-          loading: true,
-          image: null,
-          imageError: null,
-          onDisk: null,
-          chatModel: null,
-        };
-      }
-      const [image, chat] = await Promise.all([readImageStatus(machine), readModelStatus(machine)]);
-      if (!image.status && chat.error !== null) {
-        return {
-          ...base,
-          error: chat.error,
-          loading: false,
-          image: null,
-          imageError: image.error,
-          onDisk: null,
-          chatModel: null,
-        };
-      }
-      const onDisk = image.status ? await imageFilesOnDisk(machine, config) : null;
-      return {
-        ...base,
-        error: null,
-        loading: false,
-        image: image.status,
-        imageError: image.error,
-        onDisk,
-        chatModel: chat.status?.activeModel ?? null,
-      };
-    }),
-  );
-  return {
-    checkedAt: new Date().toISOString(),
-    issues: imagePreflightIssues(entries, config),
-    promptTokens: {},
-    promptWords: 0,
   };
 }

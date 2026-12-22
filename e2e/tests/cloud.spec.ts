@@ -31,7 +31,10 @@ const pane = (page: Page, name: string) =>
   page.getByTestId('run-pane').and(page.locator(`[data-machine="${name}"]`));
 
 const choose = (page: Page, group: string, option: string) =>
-  page.getByRole('radiogroup', { name: group }).getByRole('radio', { name: option }).click();
+  page
+    .getByRole('radiogroup', { name: group })
+    .getByRole('radio', { name: option, exact: true })
+    .click();
 
 async function setUpRace(page: Page, names: string[]) {
   await page.goto('/#/text');
@@ -118,10 +121,6 @@ test('adds a cloud model from the provider’s list, with the key checked on the
   await expect(card).toContainText('1,000,000 tokens of context');
   await expect(card).not.toContainText(ANTHROPIC_KEY);
   await expect(card.getByRole('button', { name: 'Probe' })).toHaveCount(0);
-
-  // The other tabs need Unsloth, so they leave cloud models out.
-  await page.goto('/#/transcribe');
-  await expect(page.getByRole('checkbox', { name: /Claude Sonnet 5/ })).toHaveCount(0);
 });
 
 test('races two cloud models next to a local machine and compares them', async ({

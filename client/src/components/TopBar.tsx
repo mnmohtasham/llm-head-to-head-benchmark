@@ -1,14 +1,12 @@
 import type { ReactNode } from 'react';
 import { useAuth } from '../auth';
 
-export type Page = 'machines' | 'models' | 'text' | 'transcribe' | 'image' | 'suites' | 'results';
+export type Page = 'machines' | 'models' | 'text' | 'suites' | 'results';
 
 const TABS: ReadonlyArray<{ page: Page; label: string }> = [
   { page: 'machines', label: 'Machines' },
   { page: 'models', label: 'Models' },
   { page: 'text', label: 'Text' },
-  { page: 'transcribe', label: 'Transcribe' },
-  { page: 'image', label: 'Image' },
   { page: 'suites', label: 'Suites' },
   { page: 'results', label: 'Results' },
 ];

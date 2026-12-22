@@ -23,34 +23,6 @@ import {
   type ProfileName,
   type ProfileState,
 } from './profiles';
-import {
-  DEFAULT_IMAGE,
-  galleryPng,
-  galleryRecord,
-  imageStatusBody,
-  imageTimes,
-  loadProgressBody,
-  newGalleryId,
-  newImageState,
-  progressBody,
-  settleLoad,
-  type ImageMockConfig,
-} from './images';
-import {
-  DEFAULT_STT,
-  expireIdle,
-  newSttState,
-  parseMultipart,
-  processingMs,
-  servedEngine,
-  STT_DOWNLOADED,
-  STT_ENGINES,
-  sttBody,
-  sttLoadMs,
-  transcriptFor,
-  type SttEngine,
-  type SttMockConfig,
-} from './stt';
 
 /** Changes one route's behaviour, for tests. Keyed by path without the query string. */
 export interface RouteOverride {
@@ -86,10 +58,6 @@ export interface MockConfig {
   gpuBusy: boolean;
   /** How chat completions stream. */
   stream: StreamConfig;
-  /** How speech-to-text loads and transcribes. */
-  stt: SttMockConfig;
-  /** How image models load and how fast they denoise. */
-  image: ImageMockConfig;
   /** Serve at most this many chat requests at once, whatever the loaded slots say; null follows them. */
   slotCapacity: number | null;
 }
@@ -182,8 +150,6 @@ export async function startMockServer(options: MockOptions = {}): Promise<Runnin
     memoryWarning: null,
     gpuBusy: false,
     stream: { ...DEFAULT_STREAM },
-    stt: { ...DEFAULT_STT },
-    image: { ...DEFAULT_IMAGE },
     slotCapacity: null,
   };
   let config: MockConfig = structuredClone(initial);
@@ -204,16 +170,9 @@ export async function startMockServer(options: MockOptions = {}): Promise<Runnin
   const log: MockRequestRecord[] = [];
   const monitor: MonitorEntry[] = [];
   const cancels = new Map<string, () => void>();
-  let stt = newSttState();
   const slots = new Slots(() => config.slotCapacity ?? state.loaded?.parallelSlots ?? 1);
-  let image = newImageState();
 
   const app = Fastify({ logger: false, forceCloseConnections: true, bodyLimit: 1024 * 1024 });
-  app.addContentTypeParser(
-    /^(multipart\/form-data|application\/octet-stream|audio\/)/,
-    { parseAs: 'buffer', bodyLimit: 512 * 1024 * 1024 },
-    (_request, body, done) => done(null, body),
-  );
   const profile = () => PROFILES[config.profile];
 
   const authOf = (request: FastifyRequest): AuthResult => {
@@ -233,7 +192,7 @@ export async function startMockServer(options: MockOptions = {}): Promise<Runnin
 
   /** Registers an Unsloth route with overrides, latency and (optionally) the key check. */
   const route = (
-    method: 'GET' | 'POST' | 'DELETE',
+    method: 'GET' | 'POST',
     path: string,
     protectedRoute: boolean,
     handler: (request: FastifyRequest, reply: FastifyReply, auth: AuthResult) => unknown,
@@ -266,9 +225,6 @@ export async function startMockServer(options: MockOptions = {}): Promise<Runnin
     state.pending = null;
     state.telemetryReads = 0;
     state.activity = 0;
-    stt = newSttState();
-    image.generating?.cancel();
-    image = newImageState();
   };
 
   route('GET', '/api/health', false, (_request, _reply, auth) =>
@@ -282,11 +238,6 @@ export async function startMockServer(options: MockOptions = {}): Promise<Runnin
   route('GET', '/api/inference/status', true, () => statusBody(profile(), state));
   route('GET', '/v1/models', true, () => modelsBody(profile(), state));
   route('GET', '/v1/props', true, () => propsBody(profile(), state));
-  route('GET', '/api/inference/audio/stt/status', true, () => {
-    expireIdle(stt, config.stt);
-    return sttBody(profile(), stt);
-  });
-  route('GET', '/api/inference/images/status', true, () => imageStatusBody(profile(), image));
   route('GET', '/api/train/hardware', true, () => telemetryBody(profile(), state));
   route('GET', '/api/models/local', true, () => localModelsBody(profile()));
   route('GET', '/api/models/gguf-variants', true, (request, reply) => {
@@ -378,11 +329,8 @@ export async function startMockServer(options: MockOptions = {}): Promise<Runnin
       return loadResponseBody(current, 'already_loaded');
     }
 
-    // Like Unsloth, the previous model leaves memory before the new one loads, image models too.
+    // Like Unsloth, the previous model leaves memory before the new one loads.
     state.loaded = null;
-    image.generating?.cancel();
-    image.loaded = null;
-    image.loading = null;
     const durationMs = config.loadMs ?? profile().loadMs;
     const failure = config.failNextLoad;
     config.failNextLoad = null;
@@ -528,321 +476,6 @@ export async function startMockServer(options: MockOptions = {}): Promise<Runnin
     return { input_tokens: words + 4, model: model.entry.modelId };
   });
 
-  /** Loads a speech model, as Unsloth's STT sidecar does; the mock never downloads. */
-  const loadSpeechModel = async (
-    model: string,
-    wanted: SttEngine,
-    device: string,
-  ): Promise<{ status: number; detail: string } | null> => {
-    const engine = servedEngine(profile(), wanted);
-    if (!engine) return { status: 400, detail: `The ${wanted} engine is not available here.` };
-    if (!STT_DOWNLOADED[engine].includes(model)) {
-      // Unsloth's own words; a real load would not download either.
-      return {
-        status: 409,
-        detail: `STT model '${model}'${engine === 'gguf' ? ' (GGUF)' : ''} is not downloaded. Download it in Settings, then Voice, before loading it.`,
-      };
-    }
-    if (stt.loading) return { status: 409, detail: 'A speech model is already loading.' };
-    if (stt.loaded?.model === model && stt.loaded.engine === engine) return null;
-    stt.loaded = null;
-    stt.loading = { model, engine, device };
-    await sleep(sttLoadMs(profile(), config.stt));
-    stt.loaded = stt.loading;
-    stt.loading = null;
-    stt.lastUsedAt = Date.now();
-    return null;
-  };
-
-  route('POST', '/api/inference/audio/stt/load', true, async (request, reply) => {
-    const body = (request.body ?? {}) as Record<string, unknown>;
-    const model = text(body.model) ?? 'small';
-    const engine = (STT_ENGINES as readonly string[]).includes(String(body.engine))
-      ? (body.engine as SttEngine)
-      : 'transformers';
-    const device = text(body.device) ?? 'auto';
-    const failed = await loadSpeechModel(model, engine, device);
-    if (failed) return reply.code(failed.status).send({ detail: failed.detail });
-    return { status: 'loaded', model, engine: stt.loaded?.engine ?? engine, device };
-  });
-
-  route('POST', '/api/inference/audio/stt/unload', true, () => {
-    stt.loaded = null;
-    return { status: 'unloaded' };
-  });
-
-  /**
-   * Transcribes with the model on the engine asked for, loading it first when needed, as Unsloth's
-   * sidecar does. Only the OpenAI-shaped route leaves a monitor row.
-   */
-  const serveTranscription = async (
-    audio: Buffer,
-    filename: string,
-    model: string,
-    engine: SttEngine,
-    device: string,
-    monitored: boolean,
-  ): Promise<{ status: number; detail: string } | { text: string; seconds: number }> => {
-    expireIdle(stt, config.stt);
-    const served = servedEngine(profile(), engine);
-    if (!stt.loaded || stt.loaded.model !== model || stt.loaded.engine !== served) {
-      const failed = await loadSpeechModel(model, engine, device);
-      if (failed) return failed;
-    }
-    const loaded = stt.loaded;
-    if (!loaded) return { status: 409, detail: 'The speech model is not loaded.' };
-    const heard = transcriptFor(profile(), loaded.engine, audio);
-    const ms = processingMs(profile(), loaded.engine, heard.seconds, config.stt);
-    const started = Date.now();
-    const entry = {
-      id: randomBytes(8).toString('hex'),
-      endpoint: '/v1/audio/transcriptions',
-      method: 'POST',
-      model: loaded.model,
-      via_api_key: true,
-      prompt_preview: filename,
-      reply_preview: '',
-      status: 'streaming',
-      started_at: started / 1000,
-      updated_at: started / 1000,
-      finished_at: null,
-      duration_ms: null,
-      prompt_tokens: null,
-      completion_tokens: null,
-      total_tokens: null,
-      ttft_ms: null,
-      tok_per_sec: null,
-      prompt_tok_per_sec: null,
-      decode_ms: null,
-      stop_reason: null,
-    } as MonitorEntry;
-    if (monitored) {
-      monitor.unshift(entry);
-      if (monitor.length > 100) monitor.pop();
-    }
-    state.activeStreams += 1;
-    try {
-      await sleep(ms);
-    } finally {
-      state.activeStreams -= 1;
-    }
-    const finished = Date.now();
-    Object.assign(entry, {
-      status: 'done',
-      reply_preview: heard.text.slice(0, 120),
-      updated_at: finished / 1000,
-      finished_at: finished / 1000,
-      duration_ms: finished - started,
-    });
-    stt.lastUsedAt = finished;
-    return heard;
-  };
-
-  /**
-   * The OpenAI-shaped route. Like Unsloth, it serves a Whisper id with the default engine,
-   * Transformers, whatever engine was loaded; only Qwen3-ASR ids go to mtmd.
-   */
-  route('POST', '/v1/audio/transcriptions', true, async (request, reply) => {
-    const body = request.body;
-    const parts = Buffer.isBuffer(body)
-      ? parseMultipart(body, String(request.headers['content-type'] ?? ''))
-      : null;
-    const file = parts?.find((part) => part.name === 'file');
-    if (!parts || !file)
-      return openAiError(reply, 400, 'Send the audio as the multipart field "file".');
-    const field = (name: string) => parts.find((part) => part.name === name)?.data.toString('utf8');
-    const model = field('model') ?? 'small';
-    const engine: SttEngine = /^qwen3-asr/i.test(model) ? 'mtmd' : 'transformers';
-    const heard = await serveTranscription(
-      file.data,
-      file.filename ?? 'audio',
-      model,
-      engine,
-      'auto',
-      true,
-    );
-    if ('detail' in heard) return openAiError(reply, heard.status, heard.detail);
-    const language = field('language') ?? 'en';
-    const format = field('response_format') ?? 'json';
-    if (format === 'text') return reply.type('text/plain').send(heard.text);
-    if (format === 'verbose_json') {
-      return {
-        task: 'transcribe',
-        language,
-        duration: Number(heard.seconds.toFixed(3)),
-        text: heard.text,
-        segments: [],
-      };
-    }
-    return { text: heard.text };
-  });
-
-  /** Unsloth's own route: the raw audio as the body, and the engine and device honoured. */
-  route('POST', '/api/inference/audio/transcribe/raw', true, async (request, reply) => {
-    const body = request.body;
-    if (!Buffer.isBuffer(body) || body.length === 0) {
-      return reply.code(400).send({ detail: 'No audio provided.' });
-    }
-    const query = request.query as Record<string, string | undefined>;
-    const model = query.model ?? 'small';
-    const engine = (STT_ENGINES as readonly string[]).includes(query.engine ?? '')
-      ? (query.engine as SttEngine)
-      : 'transformers';
-    const heard = await serveTranscription(
-      body,
-      'audio',
-      model,
-      engine,
-      query.device ?? 'auto',
-      false,
-    );
-    if ('detail' in heard) return reply.code(heard.status).send({ detail: heard.detail });
-    return {
-      text: heard.text,
-      language: query.language ?? 'en',
-      duration: Number(heard.seconds.toFixed(3)),
-      model,
-    };
-  });
-
-  const detail = (reply: FastifyReply, status: number, message: string) =>
-    reply.code(status).send({ detail: message });
-
-  /** Starts an image load in the background and answers at once, like Unsloth. */
-  route('POST', '/api/inference/images/load', true, (request, reply) => {
-    const body = (request.body ?? {}) as Record<string, unknown>;
-    const modelPath = text(body.model_path) ?? '';
-    const entry = findEntry(profile(), modelPath);
-    if (!entry || entry.nLayers > 0) {
-      return detail(
-        reply,
-        400,
-        `Could not detect a supported image model family for ${modelPath}.`,
-      );
-    }
-    const filename = text(body.gguf_filename);
-    if (filename) {
-      const files = variantsBody(profile(), entry.loadId)?.variants as
-        Array<{ filename: string; downloaded: boolean }> | undefined;
-      const file = files?.find((f) => f.filename.toLowerCase() === filename.toLowerCase());
-      if (!file?.downloaded) {
-        return detail(reply, 400, `${filename} is not on disk, and the mock does not download.`);
-      }
-    }
-    if (image.loading) return detail(reply, 409, 'A diffusion load is already in progress.');
-    // The GPU goes to the image model: the chat model is pushed out as the load starts.
-    settlePending?.({ kind: 'cancelled' });
-    state.loaded = null;
-    state.pending = null;
-    cachedPrompts.length = 0;
-    image.generating?.cancel();
-    image.loaded = null;
-    image.loadError = null;
-    const failure = config.image.failNextLoad;
-    config.image.failNextLoad = null;
-    image.loading = {
-      repoId: entry.loadId,
-      ggufFilename: filename,
-      memoryMode: text(body.memory_mode) ?? 'auto',
-      speedMode: text(body.speed_mode) ?? (filename ? 'default' : 'off'),
-      startedAt: Date.now(),
-      durationMs: imageTimes(profile(), config.image).loadMs,
-      fails: failure,
-    };
-    return imageStatusBody(profile(), image);
-  });
-
-  route('GET', '/api/inference/images/load-progress', true, () => loadProgressBody(image));
-  route('GET', '/api/inference/images/generate-progress', true, () => progressBody(image));
-
-  route('POST', '/api/inference/images/generate', true, async (request, reply) => {
-    const body = (request.body ?? {}) as Record<string, unknown>;
-    const width = int(body.width, 1024);
-    const height = int(body.height, 1024);
-    const steps = int(body.steps, 9);
-    const side = (v: number) => v >= 256 && v <= 2752 && v % 16 === 0;
-    if (!side(width) || !side(height) || steps < 1 || steps > 100) {
-      return reply.code(422).send({ detail: 'Invalid width, height or steps.' });
-    }
-    if (typeof body.seed === 'number' && (body.seed < 0 || !Number.isInteger(body.seed))) {
-      return reply.code(422).send({ detail: 'seed must be between 0 and 2^53 - 1.' });
-    }
-    // One generation at a time: later ones wait their turn.
-    const before = image.queue;
-    let release = () => undefined as void;
-    image.queue = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    await before;
-    try {
-      settleLoad(image);
-      const loaded = image.loaded;
-      if (!loaded) return detail(reply, 409, 'No diffusion model is loaded.');
-      const times = imageTimes(profile(), config.image);
-      const scale = (width * height) / (1024 * 1024);
-      let cancelled = false;
-      const current = {
-        total: steps,
-        step: 0,
-        phase: 'steps' as 'steps' | 'decode' | 'save',
-        cancel: () => {
-          cancelled = true;
-        },
-      };
-      image.generating = current;
-      state.activeStreams += 1;
-      try {
-        for (let i = 0; i < steps && !cancelled; i += 1) {
-          await sleep(times.stepMs * scale);
-          current.step = i + 1;
-        }
-        if (!cancelled) {
-          current.phase = 'decode';
-          await sleep(times.decodeMs * scale);
-          current.phase = 'save';
-          await sleep(20);
-        }
-      } finally {
-        state.activeStreams -= 1;
-        if (image.generating === current) image.generating = null;
-      }
-      if (cancelled) return detail(reply, 409, 'Diffusion generation was cancelled.');
-      const seed = typeof body.seed === 'number' ? body.seed : Math.floor(Math.random() * 2 ** 31);
-      const id = newGalleryId();
-      image.gallery.set(id, { seed, width, height, png: null });
-      return { images: [galleryRecord(id, body, seed, loaded)] };
-    } finally {
-      release();
-    }
-  });
-
-  route('POST', '/api/inference/images/generate/cancel', true, () => {
-    const running = image.generating;
-    running?.cancel();
-    return { cancelled: running !== null };
-  });
-
-  route('GET', '/api/inference/images/gallery/:id/file', true, (request, reply) => {
-    const { id } = request.params as { id: string };
-    const entry = image.gallery.get(id);
-    if (!entry) return detail(reply, 404, 'Image not found.');
-    return reply.type('image/png').send(galleryPng(entry));
-  });
-
-  route('POST', '/api/inference/images/unload', true, () => {
-    image.generating?.cancel();
-    image.loaded = null;
-    image.loading = null;
-    return imageStatusBody(profile(), image);
-  });
-
-  /** Unsloth clears the caller's own rows; the mock has only one caller. */
-  route('DELETE', '/api/inference/monitor', true, () => {
-    const cleared = monitor.length;
-    monitor.length = 0;
-    return { cleared };
-  });
-
   route('GET', '/api/inference/monitor', true, () => {
     const active = slots.active;
     const capacity = slots.size;
@@ -869,13 +502,9 @@ export async function startMockServer(options: MockOptions = {}): Promise<Runnin
   // Control routes for tests and manual poking. Not part of Unsloth.
   app.get('/__mock/config', async () => config);
   app.post('/__mock/config', async (request, reply) => {
-    const patch = (request.body ?? {}) as Partial<
-      Omit<MockConfig, 'routes' | 'stream' | 'stt' | 'image'>
-    > & {
+    const patch = (request.body ?? {}) as Partial<Omit<MockConfig, 'routes' | 'stream'>> & {
       routes?: Record<string, RouteOverride | null>;
       stream?: Partial<StreamConfig>;
-      stt?: Partial<SttMockConfig>;
-      image?: Partial<ImageMockConfig>;
     };
     if (patch.profile !== undefined && !PROFILE_NAMES.includes(patch.profile)) {
       return reply
@@ -887,14 +516,12 @@ export async function startMockServer(options: MockOptions = {}): Promise<Runnin
       if (override === null) delete routes[path];
       else routes[path] = override;
     }
-    const { routes: _ignored, stream, stt: speech, image: images, ...rest } = patch;
+    const { routes: _ignored, stream, ...rest } = patch;
     config = {
       ...config,
       ...rest,
       routes,
       stream: { ...config.stream, ...stream },
-      stt: { ...config.stt, ...speech },
-      image: { ...config.image, ...images },
     } as MockConfig;
     if (patch.profile !== undefined) resetModels();
     return config;

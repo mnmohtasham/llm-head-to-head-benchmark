@@ -15,8 +15,8 @@ import type { SseMessage } from './sse';
 import { describeAddress, loopbackHint } from './url';
 
 /**
- * The local servers Model Duel races. Unsloth Studio does everything: text, speech, images and
- * hardware readings. The others race text only:
+ * The local servers Model Duel races. Unsloth Studio also reports hardware
+ * readings. The others only answer prompts:
  *
  * - LM Studio, through its native REST API (see lmstudio.ts).
  * - Ollama, through its native `/api/chat`, whose stream is one JSON object per line and ends
@@ -56,12 +56,12 @@ export function serverName(
     : SERVER_LABEL[server];
 }
 
-/** Every server but Unsloth Studio races text only and reports no hardware. */
-export function textOnlyServer(server: MachineServer | null | undefined): boolean {
+/** Every server but Unsloth Studio: it has an API of its own and reports no hardware. */
+export function otherServer(server: MachineServer | null | undefined): boolean {
   return server !== undefined && server !== null && server !== 'unsloth';
 }
 
-/** What a text-only server says about its loaded model beyond the common status fields. */
+/** What a server other than Unsloth says about its loaded model beyond the common status fields. */
 export interface EngineStatusDetails {
   /** The software: Ollama, llama.cpp, vLLM, SGLang, or null when the server does not say. */
   name: string | null;
@@ -154,7 +154,7 @@ function networkIssue(
   );
 }
 
-/** The parts of a probe report that a text-only server leaves empty. */
+/** The parts of a probe report that a server other than Unsloth leaves empty. */
 function emptyReport(
   issues: ProbeIssue[],
   capabilities: Pick<ProbeReport['capabilities'], 'reachable' | 'key' | 'text'>,
@@ -176,8 +176,6 @@ function emptyReport(
     overall,
     capabilities: {
       ...capabilities,
-      stt: keyOk ? none(`${label} has no speech-to-text in Model Duel`) : notChecked,
-      image: keyOk ? none(`${label} has no image generation in Model Duel`) : notChecked,
       telemetry: keyOk ? none(`${label} reports no hardware readings`) : notChecked,
     },
     issues,
@@ -210,8 +208,6 @@ function emptyReport(
       availableCount: counts.available,
       slots: status.parallelSlots,
     },
-    stt: { engines: [] },
-    image: { loaded: null, model: null, engine: null, device: null },
     telemetry: {
       backend: null,
       devices: 0,

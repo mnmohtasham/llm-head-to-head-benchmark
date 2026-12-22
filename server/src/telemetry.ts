@@ -1,6 +1,6 @@
 import {
   parseTelemetry,
-  textOnlyServer,
+  otherServer,
   type TelemetrySample,
   type TelemetryStatus,
   type TelemetryStreamMessage,
@@ -161,7 +161,7 @@ export class TelemetryHub {
     for (const id of new Set(machineIds)) {
       // Cloud models have no hardware to read.
       const known = this.machines.get(id);
-      if (known?.cloud || textOnlyServer(known?.server)) continue;
+      if (known?.cloud || otherServer(known?.server)) continue;
       let poller = this.pollers.get(id);
       if (!poller) {
         poller = new Poller(id, this);

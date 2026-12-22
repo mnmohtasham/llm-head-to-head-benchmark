@@ -114,7 +114,7 @@ export function RunComparison({
                       data-key={run.key}
                     >
                       <span className="compare-machine">{run.machine}</span>
-                      <a className="run-compare-date" href={`#/${run.workload}/${run.sessionId}`}>
+                      <a className="run-compare-date" href={`#/text/${run.sessionId}`}>
                         {shortDate(run.createdAt)}
                       </a>
                       <span className="run-compare-actions">

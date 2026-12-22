@@ -39,6 +39,9 @@ async function stopEverything(request: APIRequestContext) {
   }
 }
 
+/** The speed prompts, which a new suite starts with. */
+const SPEED = ['Speed · short', 'Speed · 4K', 'Speed · 16K'];
+
 const report = (page: Page) => page.getByTestId('suite-report');
 const rows = (page: Page) => page.getByTestId('suite-row');
 const chip = (page: Page, group: string, name: string) =>
@@ -58,7 +61,7 @@ async function setUp(
     await expect(box).toBeEnabled();
     await box.setChecked(options.machines.includes(machine.name));
   }
-  for (const name of ['Short', '8K', '32K', 'Puzzle', 'Code', 'Fixed length']) {
+  for (const name of ['Short', 'Puzzle', 'Code', ...SPEED]) {
     const button = chip(page, 'Prompts', name);
     const on = (await button.getAttribute('aria-pressed')) === 'true';
     if (on !== options.presets.includes(name)) await button.click();
@@ -166,17 +169,19 @@ test('a standard suite gives each prompt its own Max tokens, and sums the suite 
     await box.setChecked(true);
   }
   // One click fills the prompts, thinking off, and the standard conditions.
-  await page.getByTestId('standard-suite-quick').click();
-  await expect(chip(page, 'Prompts', 'Short')).toHaveAttribute('aria-pressed', 'true');
-  await expect(chip(page, 'Prompts', 'Fixed length')).toHaveAttribute('aria-pressed', 'true');
-  await expect(chip(page, 'Prompts', 'Puzzle')).toHaveAttribute('aria-pressed', 'false');
+  await chip(page, 'Prompts', 'Short').click();
+  await page.getByTestId('standard-suite-speed').click();
+  await expect(chip(page, 'Prompts', 'Short')).toHaveAttribute('aria-pressed', 'false');
+  for (const name of SPEED) {
+    await expect(chip(page, 'Prompts', name)).toHaveAttribute('aria-pressed', 'true');
+  }
   await expect(chip(page, 'Thinking', 'Off')).toHaveAttribute('aria-pressed', 'true');
   await expect(chip(page, 'Thinking', 'On')).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByTestId('suite-standard-tokens')).toHaveText(
-    "Each race takes its prompt's standard value: Short 256, Fixed length 512.",
+    "Each race takes its prompt's standard value: Speed · short 512, Speed · 4K 256, Speed · 16K 256.",
   );
   await expect(page.getByTestId('suite-count')).toContainText(
-    '2 races: 2 prompts × 1 thinking setting × each prompt’s standard Max tokens',
+    '3 races: 3 prompts × 1 thinking setting × each prompt’s standard Max tokens',
   );
   await expect(page.getByRole('textbox', { name: 'Rounds', exact: true })).toHaveValue('3');
   // The form stays open to change: a quicker plan for the test.
@@ -191,7 +196,7 @@ test('a standard suite gives each prompt its own Max tokens, and sums the suite 
   await expect(report(page)).toContainText('Done', { timeout: 30_000 });
   await expect(report(page)).toContainText('standard Max tokens');
   const tokens = rows(page).locator('td[data-column="maxTokens"]');
-  await expect(tokens).toHaveText(['256', '256', '512', '512']);
+  await expect(tokens).toHaveText(['512', '512', '256', '256', '256', '256']);
 
   // The index: one percentage per machine and headline number.
   const index = page.getByTestId('suite-index');
@@ -209,18 +214,20 @@ test('a standard suite gives each prompt its own Max tokens, and sums the suite 
   const csv = await readFile(await (await download).path(), 'utf8');
   expect(csv.split('\n')[0]).toMatch(/^Machine,.*index \(%\)/);
 
-  // The score: each machine's own numbers, in their units. It follows a machine over time only for
-  // a standard suite run as one, and this run cut its rounds short, so it says why not.
-  const score = page.getByTestId('suite-score');
-  await expect(score.getByRole('row')).toHaveCount(3);
-  await expect(score.locator('td[data-metric="decode"]').first()).toContainText('tok/s');
-  await expect(score.getByTestId('suite-score-comparable').first()).toHaveText(
+  // The scorecard: each machine's own scores. It follows a machine over time only for a standard
+  // suite run as one, and this run cut its rounds short, so it says why not.
+  const card = page.getByTestId('scorecard');
+  await expect(card.getByRole('row')).toHaveCount(3);
+  await expect(card.getByTestId('scorecard-speed').first()).toHaveText(/^\d+writes [\d.]+, reads/);
+  await expect(card.getByTestId('scorecard-quality').first()).toHaveText('—');
+  await expect(card.getByTestId('scorecard-comparable').first()).toHaveText(
     /^No: not one of the standard suites/,
   );
-  const scoreDownload = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Download score CSV' }).click();
-  const scoreCsv = await readFile(await (await scoreDownload).path(), 'utf8');
-  expect(scoreCsv.split('\n')[0]).toContain('(tok/s, geometric mean)');
+  await expect(page.getByTestId('board-row')).toHaveCount(0);
+  const cardDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download scorecard CSV' }).click();
+  const cardCsv = await readFile(await (await cardDownload).path(), 'utf8');
+  expect(cardCsv.split('\n')[0]).toContain('Quality (0-100)');
 
   // A race of the suite is not a standard test here, since the test cut its rounds short.
   await rows(page)
@@ -230,6 +237,42 @@ test('a standard suite gives each prompt its own Max tokens, and sums the suite 
   await expect(page.getByTestId('standard-note')).toHaveText(
     'Not a standard test: no warm-up; 1 round, fewer than 3.',
   );
+});
+
+test('the scorecard suite scores quality and speed, and joins the board of all scorecards', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(150_000);
+  await streamAll(request, { startupMs: 2, tokenMs: 1, jitterMs: 0 });
+  await page.goto('/#/suites');
+  for (const machine of TEST_MACHINES) {
+    const box = page.getByRole('checkbox', { name: new RegExp(machine.name) });
+    await expect(box).toBeEnabled();
+    await box.setChecked(true);
+  }
+  await page.getByTestId('standard-suite-scorecard').click();
+  // 3 speed races of 3 rounds and 140 problems, a warm-up before each race, on two machines.
+  await expect(page.getByTestId('suite-count')).toContainText('8 races');
+  await expect(page.getByTestId('suite-count')).toContainText('314 requests in all.');
+  // The pause is no part of the standard conditions, so the test goes without.
+  await page.getByLabel('Pause between rounds, seconds').fill('0');
+  await page.getByRole('button', { name: 'Start' }).click();
+  await expect(report(page)).toContainText('8 of 8 races done.', { timeout: 120_000 });
+
+  const card = page.getByTestId('scorecard');
+  const row = (name: string) => card.locator(`tr[data-machine="${name}"]`);
+  // The Mac stand-in answers everything right; the Linux one only half of the security review.
+  await expect(row(MAC.name).getByTestId('scorecard-quality')).toHaveText(/^100\.0± /);
+  await expect(row(LINUX.name).getByTestId('scorecard-quality')).toHaveText(/^10\.0± /);
+  await expect(row(LINUX.name).locator('[data-skill="security"]')).toHaveText('50%15 of 30');
+  await expect(page.getByTestId('scorecard-verdicts').locator('li').first()).toHaveText(
+    new RegExp(`^${MAC.name} gives better answers, 100\\.0 against 10\\.0`),
+  );
+  await expect(page.getByTestId('scorecard-comparable').first()).toHaveText(/^(Yes|No: .*)$/);
+  const board = page.getByTestId('board-row');
+  const comparable = await card.locator('tr[data-comparable="true"]').count();
+  await expect(board).toHaveCount(comparable);
 });
 
 test('skips a race pre-flight refuses, says why, and goes on', async ({ page }) => {
@@ -376,4 +419,36 @@ test('works from the keyboard and fits a phone screen', async ({ page }) => {
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test('the deep suite scores all 17 skills', async ({ page, request }) => {
+  test.setTimeout(240_000);
+  await streamAll(request, { startupMs: 2, tokenMs: 1, jitterMs: 0 });
+  await page.goto('/#/suites');
+  for (const machine of TEST_MACHINES) {
+    const box = page.getByRole('checkbox', { name: new RegExp(machine.name) });
+    await expect(box).toBeEnabled();
+    await box.setChecked(true);
+  }
+  await page.getByTestId('standard-suite-deep').click();
+  // 3 speed races of 3 rounds and 380 problems, a warm-up before each race, on two machines.
+  await expect(page.getByTestId('suite-count')).toContainText('20 races');
+  await expect(page.getByTestId('suite-count')).toContainText('818 requests in all.');
+  await page.getByLabel('Pause between rounds, seconds').fill('0');
+  await page.getByRole('button', { name: 'Start' }).click();
+  await expect(report(page)).toContainText('20 of 20 races done.', { timeout: 200_000 });
+
+  const card = page.getByTestId('scorecard');
+  const row = (name: string) => card.locator(`tr[data-machine="${name}"]`);
+  // Seventeen skills get a table of their own, one line each.
+  const skill = (name: string, pack: string) =>
+    card
+      .getByTestId('scorecard-skills')
+      .locator(`td[data-machine="${name}"][data-skill="${pack}"]`);
+  await expect(card.locator(`td[data-machine="${MAC.name}"]`)).toHaveCount(17);
+  await expect(row(MAC.name).getByTestId('scorecard-quality')).toHaveText(/^100\.0± /);
+  await expect(skill(MAC.name, 'planning')).toHaveText('100%20 of 20');
+  await expect(skill(LINUX.name, 'planning')).toHaveText('0%0 of 20');
+  // Half of the security review is all the Linux stand-in gets right: 50 percent over 17 skills.
+  await expect(row(LINUX.name).getByTestId('scorecard-quality')).toHaveText(/^2\.9± /);
 });

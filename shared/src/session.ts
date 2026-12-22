@@ -10,24 +10,15 @@ import {
 } from './chat';
 import { labelVotes, type LabeledVote } from './blind';
 import type { ModelStatus } from './models';
-import {
-  LIBRISPEECH_CLIP,
-  repeatsFor,
-  transcribeConfigSchema,
-  type SttStatus,
-  type TranscribeConfig,
-} from './transcribe';
 import type { CloudConfig } from './cloud';
 import { statisticOf, type Statistic } from './stats';
-import { imageConfigSchema, imagePrompt, type ImageConfig, type ImageStatus } from './images';
 
 /**
  * A session is one benchmark: the same request on one or more machines, over one or more rounds.
  * Version 2 added the run plan, the warm-up and per-round RTT; version 3 the preset, prefill mode,
  * full sampling and per-round nonce; version 4 telemetry; version 5 blind votes and each run's
- * token timeline; version 6 the transcription workload; version 7 the image workload; version 8
- * throughput mode for text; version 9 a video encode workload, since removed. Older files are
- * migrated on read.
+ * token timeline; version 8 throughput mode for text. Versions 6, 7 and 9 added the transcription,
+ * image and video encode workloads, since removed. Older files are migrated on read.
  */
 export const SESSION_SCHEMA_VERSION = 9;
 export const MAX_RACE_MACHINES = 8;
@@ -70,7 +61,7 @@ const sessionRequestBase = {
   acknowledgeWarnings: z.boolean().default(false),
 };
 
-/** Requests from before transcription had no workload, and were text. */
+/** The first requests had no workload, and were text. */
 const textByDefault = (value: unknown) =>
   value !== null && typeof value === 'object' && !('workload' in value)
     ? { ...value, workload: 'text' }
@@ -78,47 +69,30 @@ const textByDefault = (value: unknown) =>
 
 export const sessionRequestSchema = z.preprocess(
   textByDefault,
-  z.discriminatedUnion('workload', [
-    z.object({ workload: z.literal('text'), config: textConfigSchema, ...sessionRequestBase }),
-    z.object({
-      workload: z.literal('transcribe'),
-      config: transcribeConfigSchema,
-      ...sessionRequestBase,
-    }),
-    z.object({ workload: z.literal('image'), config: imageConfigSchema, ...sessionRequestBase }),
-  ]),
+  z.object({ workload: z.literal('text'), config: textConfigSchema, ...sessionRequestBase }),
 );
 
 /** The fairness checks for a race that has not started. */
 export const preflightRequestSchema = z.preprocess(
   textByDefault,
-  z.discriminatedUnion('workload', [
-    z.object({
-      workload: z.literal('text'),
-      machineIds: sessionRequestBase.machineIds,
-      config: textConfigSchema,
-    }),
-    z.object({
-      workload: z.literal('transcribe'),
-      machineIds: sessionRequestBase.machineIds,
-      config: transcribeConfigSchema,
-    }),
-    z.object({
-      workload: z.literal('image'),
-      machineIds: sessionRequestBase.machineIds,
-      config: imageConfigSchema,
-    }),
-  ]),
+  z.object({
+    workload: z.literal('text'),
+    machineIds: sessionRequestBase.machineIds,
+    config: textConfigSchema,
+  }),
 );
 export type PreflightRequest = z.infer<typeof preflightRequestSchema>;
 export type SessionRequest = z.infer<typeof sessionRequestSchema>;
 export type Workload = SessionRequest['workload'];
 
-/** A workload and its settings; the rest of a session is the same for every workload. */
-export type WorkloadConfig =
-  | { workload: 'text'; config: TextConfig }
-  | { workload: 'transcribe'; config: TranscribeConfig }
-  | { workload: 'image'; config: ImageConfig };
+/** The workload and its settings. Text is the only one; saved races and result files name it. */
+export interface WorkloadConfig {
+  workload: 'text';
+  config: TextConfig;
+}
+
+/** Workloads that were removed. Their saved races stay on disk, but nothing can show them. */
+export const REMOVED_WORKLOADS: readonly string[] = ['command', 'transcribe', 'image'];
 
 export type SessionState = 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted';
 
@@ -140,28 +114,12 @@ export interface MachineProvenance {
   gpus: Array<{ name: string; memoryGb: number | null }>;
   statusBefore: ModelStatus | null;
   statusAfter: ModelStatus | null;
-  /** The exact body sent to Unsloth; for transcription, the form fields without the file. */
+  /** The exact body sent to the machine. */
   request: Record<string, unknown> | null;
-  /** Speech-to-text status before and after, for transcription sessions. */
-  sttBefore: SttStatus | null;
-  sttAfter: SttStatus | null;
-  /** Image model status before and after, for image sessions. */
-  imageBefore: ImageStatus | null;
-  imageAfter: ImageStatus | null;
-  /** The chat model the image load pushed out, and whether it came back after the race. */
-  restore: RestoreOutcome | null;
   /** A cloud reference model: the provider and the model, with what it accepts. */
   cloud?: CloudConfig | null;
   /** Set when the machine runs another server than Unsloth Studio. */
   server?: 'lmstudio' | 'ollama' | 'openai-compatible';
-}
-
-export interface RestoreOutcome {
-  model: string;
-  quant: string | null;
-  state: 'loaded' | 'failed' | 'skipped';
-  error: string | null;
-  durationMs: number | null;
 }
 
 /** A blind vote on one round's two answers; the machines were hidden until it was cast. */
@@ -177,7 +135,7 @@ export interface Vote {
 export interface RoundFlag {
   /** The machine it concerns, or null for the whole round. */
   machineId: string | null;
-  kind: 'lag' | 'coalesced' | 'failed' | 'cache' | 'length' | 'truncated' | 'split' | 'busy';
+  kind: 'lag' | 'coalesced' | 'failed' | 'cache' | 'length' | 'truncated' | 'busy';
   text: string;
 }
 
@@ -200,15 +158,7 @@ export interface RoundView {
 }
 
 export type SessionPhase =
-  | 'preparing'
-  | 'baseline'
-  | 'loading'
-  | 'restoring'
-  | 'warmup'
-  | 'rtt'
-  | 'running'
-  | 'settling'
-  | 'finished';
+  'preparing' | 'baseline' | 'warmup' | 'rtt' | 'running' | 'settling' | 'finished';
 
 export interface SessionProgress {
   phase: SessionPhase;
@@ -238,12 +188,6 @@ interface SessionCommon<Round> {
 }
 
 export type SessionView = SessionCommon<RoundView> & WorkloadConfig;
-
-export function isTextSession<S extends WorkloadConfig>(
-  session: S,
-): session is S & { workload: 'text'; config: TextConfig } {
-  return session.workload === 'text';
-}
 
 /**
  * Raw events in a compact form: `[t, read, 'r' | 'c', text]` for thinking and answer tokens,
@@ -285,7 +229,7 @@ export interface SessionSummary {
   finishedAt: string | null;
   state: SessionState;
   workload: Workload;
-  /** The prompt, or a line about the audio and model. */
+  /** The start of the prompt. */
   prompt: string;
   rounds: number;
   /** How its rounds are summed up in the log line and the report. */
@@ -299,14 +243,8 @@ export interface SessionSummary {
     state: RunState;
     firstAnswerMs: number | null;
     decodeTokPerSec: number | null;
-    /** Transcription only: audio seconds per processing second, and the word error rate. */
-    rtf: number | null;
-    wer: number | null;
     /** Throughput mode: every request's tokens per second, added up. */
     aggregateTokPerSec: number | null;
-    /** Image only: time for one image, and denoising steps per second. */
-    imageMs: number | null;
-    stepsPerSec: number | null;
   }>;
 }
 
@@ -374,7 +312,6 @@ export function publicSession(session: StoredSession | SessionView): SessionView
 export function migrateSession(value: StoredSession): StoredSession {
   if (value.schemaVersion >= SESSION_SCHEMA_VERSION) return value;
   const old = value as Partial<StoredSession>;
-  // Every session before version 6 was a text session.
   const oldConfig = (old.config ?? {}) as Partial<TextConfig>;
   const oldSampling = (oldConfig.sampling ?? {}) as unknown as Record<string, number | undefined>;
   const round = (r: StoredRound): StoredRound => ({
@@ -390,24 +327,13 @@ export function migrateSession(value: StoredSession): StoredSession {
       telemetry: run.telemetry ?? null,
       timeline: run.timeline ?? null,
       requestedAtMs: run.requestedAtMs ?? null,
-      transcription: run.transcription ?? null,
-      image: run.image ?? null,
       throughput: run.throughput ?? null,
     })),
   });
-  const provenance = (old.provenance ?? []).map((p) => ({
-    ...p,
-    sttBefore: p.sttBefore ?? null,
-    sttAfter: p.sttAfter ?? null,
-    imageBefore: p.imageBefore ?? null,
-    imageAfter: p.imageAfter ?? null,
-    restore: p.restore ?? null,
-  }));
   if (value.workload === 'text' && (old.schemaVersion ?? 0) >= 6) {
     return {
       ...value,
       schemaVersion: SESSION_SCHEMA_VERSION,
-      provenance,
       config: {
         ...value.config,
         mode: value.config.mode ?? 'latency',
@@ -417,21 +343,11 @@ export function migrateSession(value: StoredSession): StoredSession {
       warmup: value.warmup ? round(value.warmup) : null,
     };
   }
-  // A file without a workload is an early text session, migrated below.
-  if (value.workload === 'transcribe' || value.workload === 'image') {
-    return {
-      ...value,
-      schemaVersion: SESSION_SCHEMA_VERSION,
-      provenance,
-      rounds: value.rounds.map(round),
-      warmup: value.warmup ? round(value.warmup) : null,
-    };
-  }
+  // A file without a workload is an early text session.
   return {
     ...value,
     workload: 'text',
     schemaVersion: SESSION_SCHEMA_VERSION,
-    provenance,
     config: {
       ...(oldConfig as TextConfig),
       mode: oldConfig.mode ?? 'latency',
@@ -462,35 +378,6 @@ export function publicRun(run: RunView | StoredRun): RunView {
   return view;
 }
 
-/** A few words about an image session's prompt, model and size, for the results log. */
-export function imageLabel(config: ImageConfig): string {
-  const prompt = imagePrompt(config);
-  const model = config.model.split('/').pop() ?? config.model;
-  const quant = config.ggufFilename?.match(/(I?Q\d\w*|BF16|F16|F32)(?=\.gguf$)/i)?.[1];
-  return `Image "${prompt.length > 60 ? `${prompt.slice(0, 60).trimEnd()}…` : prompt}" with ${model}${quant ? ` ${quant}` : ''}, ${config.width}×${config.height}, ${config.steps} steps`;
-}
-
-/** The line the results log shows for a session. */
-export function sessionLabel(session: WorkloadConfig): string {
-  if (session.workload === 'text') return session.config.prompt.slice(0, 160);
-  if (session.workload === 'transcribe') return audioLabel(session.config);
-  return imageLabel(session.config);
-}
-
-/** The audio a transcription session used, in a few words. */
-export function audioSource(config: TranscribeConfig): string {
-  return config.audio.kind === 'clip'
-    ? `LibriSpeech clip, ${Math.round(LIBRISPEECH_CLIP.seconds)} s`
-    : config.audio.kind === 'long'
-      ? `LibriSpeech clip repeated ${repeatsFor(config.audio.minutes)} times, ${config.audio.minutes}+ min`
-      : `${config.audio.name}${config.audio.reference ? ', with a reference' : ''}`;
-}
-
-/** A few words about a transcription session's audio and model, for the results log. */
-export function audioLabel(config: TranscribeConfig): string {
-  return `Transcribe ${audioSource(config)} with ${config.model} on ${config.engine}`;
-}
-
 function meanOf(values: number[]): number | null {
   return values.length === 0 ? null : values.reduce((sum, v) => sum + v, 0) / values.length;
 }
@@ -512,7 +399,7 @@ export function summarizeSession(session: StoredSession | SessionView): SessionS
     finishedAt: session.finishedAt,
     state: session.state,
     workload: session.workload,
-    prompt: sessionLabel(session),
+    prompt: session.config.prompt.slice(0, 160),
     rounds: session.rounds.length,
     statistic: statisticOf(session.plan),
     votes: labelVotes(session),
@@ -535,11 +422,7 @@ export function summarizeSession(session: StoredSession | SessionView): SessionS
             : (last?.state ?? (session.state === 'running' ? 'starting' : 'failed')),
         firstAnswerMs: pick((run) => run.client?.firstAnswerMs),
         decodeTokPerSec: pick((run) => run.client?.decodeTokPerSec),
-        rtf: pick((run) => run.transcription?.rtf),
-        wer: pick((run) => run.transcription?.wer?.wer),
         aggregateTokPerSec: pick((run) => run.throughput?.aggregateTokPerSec),
-        imageMs: pick((run) => run.image?.totalMs),
-        stepsPerSec: pick((run) => run.image?.stepsPerSec),
       };
     }),
   };

@@ -19,6 +19,7 @@ import {
   E2E_AUTH_APP_PORT,
   E2E_CLOUD_PORTS,
   E2E_COMPAT_PORT,
+  E2E_COPY,
   E2E_LMSTUDIO_PORT,
   E2E_OLLAMA_PORT,
   E2E_MOCK_PORTS,
@@ -28,7 +29,11 @@ import { TEST_CLOUDS, TEST_MACHINES } from './stand-ins';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const auth = process.argv.includes('--auth');
-const dataDir = path.join(root, 'e2e', auth ? '.data-auth' : '.data');
+const dataDir = path.join(
+  root,
+  'e2e',
+  `${auth ? '.data-auth' : '.data'}${E2E_COPY > 0 ? `-${E2E_COPY}` : ''}`,
+);
 const host = '127.0.0.1';
 
 for (const file of ['server/dist/index.js', 'client/dist/index.html']) {

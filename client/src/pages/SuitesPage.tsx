@@ -1,8 +1,11 @@
 import {
+  board,
   CLOUD_INFO,
   DEFAULT_PLAN,
+  isPack,
   MAX_CONCURRENCY,
   MAX_SUITE_RACES,
+  PACK_SIZES,
   PRESETS,
   STANDARD_SUITES,
   suggestedMaxTokens,
@@ -27,6 +30,7 @@ import {
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, messageOf } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { PresetChips } from '../components/PresetChips';
 import {
   cloudEfforts,
   commonEfforts,
@@ -37,8 +41,10 @@ import {
   Toggle,
   usePlan,
 } from '../components/RaceParts';
-import { plural, SUITE_STATE_LABEL, SuiteReport, when } from '../components/SuiteReport';
+import { ScoreBoard } from '../components/ScorecardPanel';
+import { plural, SUITE_STATE_LABEL, SuiteReport } from '../components/SuiteReport';
 import { TopBar } from '../components/TopBar';
+import { when } from '../components/when';
 import { fieldNumber, formProblem } from '../fields';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -102,7 +108,11 @@ export function SuitesPage({ machines, loadError }: Props) {
   const routeId = useRouteSuiteId();
   const [statuses, setStatuses] = useState<Record<string, MachineStatusView>>({});
   const [selected, setSelected] = useState<string[] | null>(null);
-  const [presets, setPresets] = useState<SuitePresetId[]>(['short']);
+  const [presets, setPresets] = useState<SuitePresetId[]>([
+    'fixed-length',
+    'speed-4k',
+    'speed-16k',
+  ]);
   /** Keys of the thinking settings picked; null until the user picks, then the first offered. */
   const [thinking, setThinking] = useState<string[] | null>(null);
   const [maxTokens, setMaxTokens] = useState('512, 2048');
@@ -370,8 +380,13 @@ export function SuitesPage({ machines, loadError }: Props) {
   };
 
   const rounds = plan.value.rounds;
+  /** A graded test has a round per problem, whatever the plan says. */
+  const roundsOf = (id: SuitePresetId) =>
+    isPack(id) ? PACK_SIZES[id] : Number.isFinite(rounds) ? rounds : 0;
   const requests =
-    count * chosen.length * ((Number.isFinite(rounds) ? rounds : 0) + (plan.warmup ? 1 : 0));
+    (count / Math.max(1, presets.length)) *
+    chosen.length *
+    presets.reduce((sum, id) => sum + roundsOf(id) + (plan.warmup ? 1 : 0), 0);
 
   return (
     <>
@@ -458,8 +473,9 @@ export function SuitesPage({ machines, loadError }: Props) {
               </div>
               <p className="field-hint">
                 Each fills the form below with its prompts at the standard conditions: every
-                prompt&apos;s own Max tokens, default sampling, cold prefill, a warm-up and 3
-                rounds. Change anything afterwards.
+                prompt&apos;s own Max tokens and sampling, cold prefill, a warm-up and 3 rounds, or
+                one round per problem for a graded test. A finished one gives each machine a
+                scorecard. Change anything and its scorecards no longer compare with the others.
               </p>
             </div>
 
@@ -467,24 +483,16 @@ export function SuitesPage({ machines, loadError }: Props) {
               <span className="field-label" id="suite-presets-label">
                 Prompts
               </span>
-              <div className="toggle-chips" role="group" aria-labelledby="suite-presets-label">
-                {PRESETS.filter((p) => p.id !== 'custom').map((option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    aria-pressed={presets.includes(option.id as SuitePresetId)}
-                    className={`toggle-chip${presets.includes(option.id as SuitePresetId) ? ' toggle-chip-on' : ''}`}
-                    onClick={() => togglePreset(option.id as SuitePresetId)}
-                    disabled={busy}
-                    title={option.description}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
+              <PresetChips
+                labelId="suite-presets-label"
+                multiple
+                selected={presets}
+                onPick={(id) => togglePreset(id as SuitePresetId)}
+                disabled={busy}
+                omit={['custom']}
+              />
               <p className="field-hint">
-                The standard prompts only, so every race compares with the others and with LLM
-                Bench.
+                The standard prompts only, so every race compares with the others.
               </p>
             </div>
 
@@ -620,7 +628,8 @@ export function SuitesPage({ machines, loadError }: Props) {
               {acceptWarnings
                 ? 'A race whose machines differ in model, quant, backend or settings still runs, as with Race anyway.'
                 : 'A race pre-flight warns about, such as machines with different quants, is skipped.'}{' '}
-              Sampling is the default for every race.
+              Graded tests without thinking use temperature 0, every other race the default
+              sampling.
             </p>
 
             <p
@@ -663,6 +672,7 @@ export function SuitesPage({ machines, loadError }: Props) {
           </div>
         ) : null}
         {shown ? <SuiteReport suite={shown} /> : null}
+        <ScoreBoard rows={board(summaries ?? [])} />
 
         <section className="panel session-list" aria-labelledby="suites-title">
           <h2 id="suites-title" className="section-title">

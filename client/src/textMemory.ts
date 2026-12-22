@@ -43,6 +43,8 @@ export interface TextForm {
   mode: TextMode;
   concurrency: string;
   sampling: SamplingText;
+  /** The temperature for graded tests without thinking, which are standard at 0. */
+  greedyTemperature: string;
   plan: PlanText;
 }
 
@@ -86,6 +88,7 @@ export function readTextMemory(): RememberedText {
       prefill: oneOf(PREFILL_MODES, raw.prefill),
       mode: oneOf(TEXT_MODES, raw.mode),
       concurrency: text(raw.concurrency),
+      greedyTemperature: text(raw.greedyTemperature),
     }),
     sampling: defined({
       temperature: text(sampling.temperature),

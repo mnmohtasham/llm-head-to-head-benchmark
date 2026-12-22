@@ -150,7 +150,6 @@ describe('a suite', () => {
     for (const race of suite.races) {
       const session = await getSession(race.sessionId ?? '');
       expect(session.state).toBe('done');
-      if (session.workload !== 'text') throw new Error('not a text race');
       // The server filled in the preset's prompt, as it does for the Text tab.
       expect(session.config).toMatchObject({
         preset: race.combo.preset,
@@ -210,7 +209,7 @@ describe('a suite', () => {
     const suite = await finished(started.id);
     expect(suite.races.map((race) => race.state)).toEqual(['done', 'done', 'done', 'done']);
     const puzzle = await getSession(suite.races[3]?.sessionId ?? '');
-    expect(puzzle.workload === 'text' && puzzle.config).toMatchObject({
+    expect(puzzle.config).toMatchObject({
       preset: 'puzzle',
       thinking: true,
       maxTokens: 4096,

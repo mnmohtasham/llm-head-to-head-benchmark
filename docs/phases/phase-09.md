@@ -1,5 +1,7 @@
 # Phase 09 record
 
+> **Removed in phase 28, 2026-12-22,** at Mani's request, with the Transcribe tab. This record is kept as history.
+
 - Date: 2026-09-25
 - Commit and tag: branch `phase-09`, merged into `main`, tagged `v0.9`.
 - Machine: `test`, NVIDIA RTX 3060 12 GB, Studio v0.1.815-beta, with

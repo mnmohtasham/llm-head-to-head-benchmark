@@ -6,26 +6,25 @@ import type {
   SessionStreamMessage,
   SessionSummary,
   SessionView,
-  Workload,
 } from '@duel/shared';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, messageOf } from './api';
 import type { NewLogEntry } from './components/LogPanel';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
-function sessionIdFromHash(workload: Workload): string | null {
-  return new RegExp(`^#/${workload}/(${UUID})$`).exec(window.location.hash)?.[1] ?? null;
+function sessionIdFromHash(): string | null {
+  return new RegExp(`^#/text/(${UUID})$`).exec(window.location.hash)?.[1] ?? null;
 }
 
-/** The race named in the address, `#/<workload>/<id>`, so a reload or a shared link opens it again. */
-function useRouteSessionId(workload: Workload): string | null {
-  const [id, setId] = useState(() => sessionIdFromHash(workload));
+/** The race named in the address, `#/text/<id>`, so a reload or a shared link opens it again. */
+function useRouteSessionId(): string | null {
+  const [id, setId] = useState(sessionIdFromHash);
   useEffect(() => {
-    const onHashChange = () => setId(sessionIdFromHash(workload));
+    const onHashChange = () => setId(sessionIdFromHash());
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, [workload]);
+  }, []);
   return id;
 }
 
@@ -98,7 +97,6 @@ const MAX_RETRY_MS = 15_000;
 const HIDDEN_FLUSH_MS = 250;
 
 interface Options {
-  workload: Workload;
   machines: MachineView[] | null;
   addLog: (entry: NewLogEntry) => void;
   /** The log line for a finished run. */
@@ -108,13 +106,13 @@ interface Options {
 }
 
 /**
- * The race on screen for one workload: which one the address or the log names, its live stream,
+ * The race on screen: which one the address or the log names, its live stream,
  * starting, cancelling and deleting, and which round the panes show.
  */
-export function useRace({ workload, machines, addLog, describeRun, onOpen }: Options) {
-  const routeId = useRouteSessionId(workload);
+export function useRace({ machines, addLog, describeRun, onOpen }: Options) {
+  const routeId = useRouteSessionId();
   const [session, setSession] = useState<SessionView | null>(null);
-  const [allSummaries, setAllSummaries] = useState<SessionSummary[] | null>(null);
+  const [summaries, setSummaries] = useState<SessionSummary[] | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [devMode, setDevMode] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -132,7 +130,7 @@ export function useRace({ workload, machines, addLog, describeRun, onOpen }: Opt
 
   const refreshSummaries = useCallback(() => {
     api.listSessions().then(
-      ({ sessions }) => setAllSummaries(sessions),
+      ({ sessions }) => setSummaries(sessions),
       (error: unknown) => setFormError(messageOf(error)),
     );
   }, []);
@@ -145,12 +143,7 @@ export function useRace({ workload, machines, addLog, describeRun, onOpen }: Opt
     refreshSummaries();
   }, [refreshSummaries]);
 
-  const summaries = useMemo(
-    () => allSummaries?.filter((s) => (s.workload ?? 'text') === workload) ?? null,
-    [allSummaries, workload],
-  );
-
-  // Open the race in the address, or the latest one of this workload.
+  // Open the race in the address, or the latest one.
   const shownId = session?.id ?? null;
   const latestId = summaries?.[0]?.id ?? null;
   const wantedId = routeId ?? latestId;
@@ -160,11 +153,6 @@ export function useRace({ workload, machines, addLog, describeRun, onOpen }: Opt
     api.getSession(wantedId).then(
       (view) => {
         if (cancelled) return;
-        if (view.workload !== workload) {
-          // A link to another kind of race: open it where it belongs.
-          window.location.hash = `#/${view.workload}/${view.id}`;
-          return;
-        }
         setSession(view);
         setShownRound(null);
         // A race that opened ends what was said about one that did not.
@@ -181,7 +169,7 @@ export function useRace({ workload, machines, addLog, describeRun, onOpen }: Opt
     return () => {
       cancelled = true;
     };
-  }, [wantedId, shownId, routeId, workload]);
+  }, [wantedId, shownId, routeId]);
 
   // The form picks the race's machines from the machine list, so it waits for the list.
   useEffect(() => {
@@ -331,7 +319,7 @@ export function useRace({ workload, machines, addLog, describeRun, onOpen }: Opt
       const created = await api.startSession(request);
       setSession(created);
       setShownRound(null);
-      window.location.hash = `#/${workload}/${created.id}`;
+      window.location.hash = `#/text/${created.id}`;
       refreshSummaries();
       addLog({
         machineName: null,
@@ -367,10 +355,10 @@ export function useRace({ workload, machines, addLog, describeRun, onOpen }: Opt
   const remove = async (target: SessionSummary) => {
     await api.deleteSession(target.id);
     setDeleting(null);
-    setAllSummaries((current) => current?.filter((s) => s.id !== target.id) ?? null);
+    setSummaries((current) => current?.filter((s) => s.id !== target.id) ?? null);
     if (session?.id === target.id) {
       setSession(null);
-      if (routeId) window.location.hash = `#/${workload}`;
+      if (routeId) window.location.hash = '#/text';
     }
   };
 

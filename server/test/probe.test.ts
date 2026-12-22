@@ -66,7 +66,7 @@ describe('probing a healthy machine', () => {
     const machine = await add(mac.url, MAC_KEY);
     const { summary } = await probe(machine.id);
     expect(summary.report.overall).toBe('ok');
-    expect(Object.values(statusesOf(summary))).toEqual(Array(6).fill('ok'));
+    expect(Object.values(statusesOf(summary))).toEqual(Array(4).fill('ok'));
     expect(summary.report.platform.backend).toBe('mlx');
     expect(summary.report.rtt.samplesMs).toHaveLength(3);
 
@@ -76,16 +76,11 @@ describe('probing a healthy machine', () => {
     expect(listed[0]?.lastProbe?.report.overall).toBe('ok');
   });
 
-  it('finds whisper.cpp on the Linux profile', async () => {
+  it('finds nothing to report on the Linux profile', async () => {
     const machine = await add(linux.url, LINUX_KEY);
     const { summary } = await probe(machine.id);
     expect(summary.report.issues).toEqual([]);
     expect(summary.report.gpus[0]?.name).toBe('NVIDIA GeForce RTX 5090');
-    expect(summary.report.stt.engines.map((engine) => engine.available)).toEqual([
-      true,
-      true,
-      true,
-    ]);
   });
 
   it('sends the key to protected routes and measures round trips without it', async () => {
@@ -169,8 +164,6 @@ describe('probing a machine with a problem', () => {
   it('marks what an older Unsloth lacks as missing', async () => {
     await control(mac, {
       routes: {
-        '/api/inference/audio/stt/status': { missing: true },
-        '/api/inference/images/status': { missing: true },
         '/api/train/hardware': { missing: true },
       },
     });
@@ -178,8 +171,6 @@ describe('probing a machine with a problem', () => {
     const { summary } = await probe(machine.id);
     expect(statusesOf(summary)).toMatchObject({
       text: 'ok',
-      stt: 'missing',
-      image: 'missing',
       telemetry: 'missing',
     });
     expect(summary.report.overall).toBe('ok');
@@ -234,7 +225,7 @@ describe('probe results', () => {
       schemaVersion: 1,
       machine: { keyConfigured: true },
     });
-    expect(Object.keys(file.raw.routes)).toHaveLength(9);
+    expect(Object.keys(file.raw.routes)).toHaveLength(7);
   });
 
   it('never lets the key reach a response, a stored probe, an export or a log line', async () => {

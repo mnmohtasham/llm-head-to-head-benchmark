@@ -5,8 +5,6 @@ import { z } from 'zod';
 import { PRESET_IDS, withNonce } from './presets';
 import type { RunEnergy, TelemetrySample } from './telemetry';
 import { isPack, type RunGrade } from './packs';
-import type { ImageResult } from './images';
-import type { TranscriptionResult } from './transcribe';
 import { detailOf } from './probe';
 import type { SseMessage } from './sse';
 
@@ -497,12 +495,8 @@ export interface LiveMetrics {
   chunks: number;
   /** From the chunk count, until the final usage arrives. */
   decodeTokPerSec: number | null;
-  /** Image runs: the denoising step reached, while the image is made. */
-  steps?: { done: number; total: number } | null;
   /** Throughput runs: requests finished out of those sent. */
   requests?: { done: number; total: number } | null;
-  /** Image runs, while the model loads: Unsloth's load phase and the share downloaded. */
-  load?: { phase: string | null; fraction: number | null } | null;
 }
 
 /** One of the requests a machine served at once in throughput mode. */
@@ -577,10 +571,6 @@ export interface RunView {
   timeline: Array<[number, number, 0 | 1]> | null;
   /** When the request left, epoch ms on the controller's clock, to line up telemetry. */
   requestedAtMs: number | null;
-  /** The transcription workload's result; null for text. */
-  transcription: TranscriptionResult | null;
-  /** The image workload's result; null otherwise. */
-  image: ImageResult | null;
   /** Throughput mode: every request of the batch, added up; null in latency mode. */
   throughput: ThroughputResult | null;
   /** A graded pack's round: how the answer did against the problem's hidden tests. */

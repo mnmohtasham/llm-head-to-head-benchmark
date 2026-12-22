@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { itemOf } from '../../server/src/packs';
+
 /**
  * What the stand-in machines answer to a coding task that asks for one HTML file: a small floating
  * island drawn on a 2D canvas, so the Code check and the preview have something to read and run
@@ -188,37 +189,30 @@ export function samplePage(prompt: string, variant: 'tidy' | 'rough'): string | 
   return `\`\`\`html\n${page}\n\`\`\`\n`;
 }
 
-/** Marks a prompt as a HumanEval problem, as Model Duel asks one. */
-const ASKS_FOR_PYTHON = /self-contained Python script/i;
-
-interface Problem {
-  prompt: string;
-  entryPoint: string;
-  solution: string;
-}
-/** HumanEval, as the controller holds it, read once when a stand-in first gets a problem. */
-let problems: Problem[] | null = null;
-function humanEval(): Problem[] {
-  problems ??= JSON.parse(
-    readFileSync(new URL('../../server/src/presets/humaneval.json', import.meta.url), 'utf8'),
-  ) as Problem[];
-  return problems;
-}
-
 /**
- * The answer a stand-in gives a HumanEval problem: the tidy one writes the reference solution, so
- * it passes every problem, and the rough one a function that answers None, which fails its tests.
- * Null for every other prompt.
+ * The answer a stand-in gives a problem of a graded pack: the tidy one gives the reference answer,
+ * so it passes every problem, and the rough one a wrong answer of the right shape. Null for every
+ * other prompt.
  */
-export function sampleCode(prompt: string, variant: 'tidy' | 'rough'): string | null {
-  if (!ASKS_FOR_PYTHON.test(prompt)) return null;
-  const problem = humanEval().find((p) => prompt.includes(p.prompt.trim()));
-  if (!problem) return null;
-  const code =
-    variant === 'tidy'
-      ? `${problem.prompt}${problem.solution}`
-      : `def ${problem.entryPoint}(*args, **kwargs):\n    return None\n`;
-  return `Here is the script:\n\n\`\`\`python\n${code.trimEnd()}\n\`\`\`\n`;
+export function sampleAnswer(prompt: string, variant: 'tidy' | 'rough'): string | null {
+  const item = itemOf(prompt);
+  if (!item) return null;
+  if (variant === 'tidy') return `${item.reference}\n`;
+  switch (item.key.kind) {
+    case 'code':
+      return `\`\`\`python\ndef ${item.key.problem.entryPoint}(*args, **kwargs):\n    return None\n\`\`\`\n`;
+    case 'answer':
+    case 'measure':
+    case 'plan':
+      return 'ANSWER: something else entirely\n';
+    case 'call':
+      return 'CALL: {"name": "help", "arguments": {}}\n';
+    case 'rules':
+      return 'I would rather not.\n';
+    case 'verdict':
+      // Reads every file as safe, so it is right about half of them.
+      return 'VERDICT: SAFE\n';
+  }
 }
 
 /** A text as stream tokens: each word with the white space before it, so the text arrives whole. */

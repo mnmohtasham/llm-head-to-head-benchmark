@@ -62,12 +62,6 @@ export const ModelsPage = lazyPage('models', 'Models', () =>
 export const TextPage = lazyPage('text', 'Text', () =>
   import('./pages/TextPage').then((m) => m.TextPage),
 );
-export const TranscribePage = lazyPage('transcribe', 'Transcribe', () =>
-  import('./pages/TranscribePage').then((m) => m.TranscribePage),
-);
-export const ImagePage = lazyPage('image', 'Image', () =>
-  import('./pages/ImagePage').then((m) => m.ImagePage),
-);
 export const SuitesPage = lazyPage('suites', 'Suites', () =>
   import('./pages/SuitesPage').then((m) => m.SuitesPage),
 );

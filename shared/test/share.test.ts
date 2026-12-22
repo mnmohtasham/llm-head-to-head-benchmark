@@ -12,7 +12,7 @@ import {
   standardPrompt,
 } from '../src/share';
 import { SHORT_PROMPT } from '../src/presets';
-import type { MachineProvenance, SessionView } from '../src/session';
+import type { MachineProvenance } from '../src/session';
 import { makeRun, makeSession, makeStatus } from './make';
 
 const digest = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
@@ -50,11 +50,6 @@ function race() {
     statusBefore: makeStatus({ activeModel: '/home/mani/models/secret-model.gguf' }),
     statusAfter: null,
     request: { enable_thinking: false },
-    sttBefore: null,
-    sttAfter: null,
-    imageBefore: null,
-    imageAfter: null,
-    restore: null,
   });
   session.provenance = [provenance('rtx'), provenance('amd')];
   return session;
@@ -128,7 +123,6 @@ describe('share records', () => {
 
   it('carry the standard prompt’s name and text, and a sender’s own prompt never', () => {
     const session = race();
-    if (session.workload !== 'text') throw new Error('a text race');
     expect(standardPrompt(session)).toBeNull();
     expect(notStandardReason(session)).toMatch(/your own prompt/);
     session.config = { ...session.config, preset: 'short', prompt: SHORT_PROMPT };
@@ -138,28 +132,12 @@ describe('share records', () => {
     // The long presets are too long for a record and go by name.
     session.config = { ...session.config, preset: 'long-8k', prompt: 'word '.repeat(6300) };
     expect(standardPrompt(session)).toEqual({ id: 'long-8k', text: null });
-  });
-
-  it('count the bundled speech clip and image presets as standard, own audio and images not', () => {
-    const transcribe = (audio: unknown) =>
-      standardPrompt({ workload: 'transcribe', config: { audio } } as unknown as SessionView);
-    expect(transcribe({ kind: 'clip' })).toEqual({ id: 'librispeech', text: null });
-    expect(transcribe({ kind: 'long', minutes: 5 })).toEqual({
-      id: 'librispeech-long',
-      text: null,
-    });
-    expect(
-      transcribe({ kind: 'upload', audioId: 'a'.repeat(64), name: 'x', reference: null }),
-    ).toBeNull();
-    const image = (config: Record<string, unknown>) =>
-      standardPrompt({
-        workload: 'image',
-        config: { preset: 'lighthouse', prompt: '', negativePrompt: '', ...config },
-      } as unknown as SessionView);
-    expect(image({})?.id).toBe('lighthouse');
-    expect(image({})?.text).toMatch(/lighthouse/);
-    expect(image({ negativePrompt: 'blurry' })).toBeNull();
-    expect(image({ preset: 'custom', prompt: 'my cat' })).toBeNull();
+    // Prompts LLM Bench has no entry for are not offered to it.
+    for (const preset of ['speed-4k', 'reasoning'] as const) {
+      session.config = { ...session.config, preset };
+      expect(standardPrompt(session)).toBeNull();
+      expect(notStandardReason(session)).toMatch(/LLM Bench does not/);
+    }
   });
 
   it('match the JSON Schema in docs, which npm run result-schema writes', async () => {

@@ -2,52 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { labelVotes, tallyVotes } from '../src/blind';
 import { formatMsValue } from '../src/format';
 import { redactText } from '../src/result';
-import { normalizeForWer, parseWav, wordErrorRate } from '../src/transcribe';
 import { normalizeBaseUrl } from '../src/url';
 
 /** What the review of phase 25 found in the shared logic, each kept from coming back. */
-describe('word error rate', () => {
-  it('counts the words of every script, not only a to z', () => {
-    expect(normalizeForWer('Café déjà vu über naïve')).toEqual([
-      'café',
-      'déjà',
-      'vu',
-      'über',
-      'naïve',
-    ]);
-    const russian = wordErrorRate('привет мир как дела', 'совсем другой текст тут');
-    expect(russian.referenceWords).toBe(4);
-    expect(russian.wer).toBe(1);
-    expect(wordErrorRate('привет мир', 'привет мир').wer).toBe(0);
-    // Scripts written without spaces are compared sign by sign.
-    expect(normalizeForWer('你好世界')).toEqual(['你', '好', '世', '界']);
-    expect(wordErrorRate('你好世界', '你好世间').wer).toBeCloseTo(0.25, 6);
-  });
-
-  it('reads 1,000 as one number', () => {
-    expect(normalizeForWer('1,000 dollars')).toEqual(normalizeForWer('1000 dollars'));
-    // A comma between words is still only punctuation.
-    expect(normalizeForWer('one, two')).toEqual(['one', 'two']);
-    expect(normalizeForWer('3,14')).toEqual(['three', 'fourteen']);
-  });
-});
-
-describe('a WAV header', () => {
-  it('that is cut off is not a WAV file, rather than an error', () => {
-    const bytes = new Uint8Array(24);
-    bytes.set(
-      [...'RIFF'].map((c) => c.charCodeAt(0)),
-      0,
-    );
-    bytes.set(
-      [...'WAVEfmt '].map((c) => c.charCodeAt(0)),
-      8,
-    );
-    new DataView(bytes.buffer).setUint32(16, 16, true);
-    expect(parseWav(bytes)).toBeNull();
-  });
-});
-
 describe('redaction', () => {
   it('takes the whole of a home folder whose name has a space', () => {
     expect(redactText('C:\\Users\\John Smith\\models\\q.gguf')).not.toContain('Smith');

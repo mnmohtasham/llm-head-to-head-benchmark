@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { LoadedModel } from './profiles';
-import { sampleCode, samplePage, textTokens } from './samplePages';
+import { sampleAnswer, samplePage, textTokens } from './samplePages';
 
 /** How the fake Unsloth streams. Every field can be changed through `/__mock/config`. */
 export interface StreamConfig {
@@ -301,7 +301,8 @@ async function serve(
     typeof body.max_tokens === 'number' && body.max_tokens > 0 ? body.max_tokens : 1_000_000;
   const includeUsage =
     (body.stream_options as { include_usage?: unknown } | undefined)?.include_usage === true;
-  const scripted = cfg.answerText ?? samplePage(prompt, deps.page) ?? sampleCode(prompt, deps.page);
+  const scripted =
+    cfg.answerText ?? samplePage(prompt, deps.page) ?? sampleAnswer(prompt, deps.page);
   const planned = [
     ...(thinking
       ? words(seed, cfg.reasoningTokens, 0).map((text) => ({

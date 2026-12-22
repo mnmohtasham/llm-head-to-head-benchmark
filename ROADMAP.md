@@ -57,8 +57,8 @@ A phase is finished only when all of these hold. "Completely testable" means exa
 | 6 | Presets, cache control and pre-flight | Use Short, 8K and 32K presets with cold prefill, and let pre-flight stop unfair runs | 5 | M | v0.6 |
 | 7 | Live telemetry and energy | Watch GPU, power, CPU, RAM and temperature live and get energy per run | 4 | M | v0.7 |
 | 8 | Report and sharing | Read a scoreboard with charts and provenance, export it, blind-vote on answers | 5, 7 | M | v0.8 |
-| 9 | Transcription | Race speech-to-text with real-time factor and word error rate | 8 | M | v0.9 |
-| 10 | Image generation | Race image generation with a live step timeline and the images side by side | 8 | M | v1.0 |
+| 9 | Transcription | Removed in phase 28: speech-to-text with real-time factor and word error rate | 8 | M | v0.9 |
+| 10 | Image generation | Removed in phase 28: image generation with a live step timeline and the images side by side | 8 | M | v1.0 |
 | 11 | Throughput mode | Measure aggregate tokens per second under parallel requests | 6 | S | v1.1 |
 | 12 | Agent and command workloads | Removed in phase 19: video encodes through a small agent | 8 | L | v1.2 |
 | 13 | Result files | Keep every race as a shareable JSON result in a documented, versioned format | 8 | S | v1.3 |
@@ -80,7 +80,8 @@ Milestones:
 
 - **M1 First race** (phases 1 to 4, v0.4): a usable two-machine text benchmark.
 - **M2 Trustworthy numbers** (phases 5 to 8, v0.8): results that survive scrutiny and can be shared.
-- **M3 Three workloads** (phases 9 and 10, v1.0): transcription and images on the same machinery. This is 1.0.
+- **M3 Three workloads** (phases 9 and 10, v1.0): transcription and images on the same machinery, since
+  removed. This is 1.0.
 - **M4 Extensions** (phases 11 and 12): throughput testing, and command workloads, since removed.
 - **M5 Sharing and references** (phases 13 to 17): result files ready for a public results website,
   cloud models as reference points, one table of every run, long races summed up either way, and
@@ -92,7 +93,7 @@ Milestones:
 
 Why this order: measurement is checked on one machine against Unsloth's own numbers (phase 3) before
 concurrency adds noise (phase 4). Statistics, pre-flight, telemetry and the report (phases 5 to 8) are
-built once for text, so transcription and images plug into them instead of each needing their own.
+built once for text, so later workloads plug into them instead of each needing their own.
 Phase 7 can be built alongside phases 5 and 6. Phases 9 and 10 are independent of each other, and so are
 phases 11 and 12.
 
@@ -103,8 +104,8 @@ flowchart LR
   P4 --> P7[7 Telemetry]
   P5 --> P8[8 Report]
   P7 --> P8
-  P8 --> P9[9 Transcription]
-  P8 --> P10[10 Images]
+  P8 --> P9[9 Transcription, removed]
+  P8 --> P10[10 Images, removed]
   P6 --> P11[11 Throughput]
   P8 --> P12[12 Agent, removed]
   P8 --> P13[13 Results]
@@ -189,7 +190,7 @@ Scope
 - Cancel a running load. Unload with confirmation. Errors shown plainly: GPU busy, invalid model, and
   Unsloth's own load failure message, including one that arrives late inside a padded answer.
 
-Not in this phase: STT and image models (phases 9 and 10), running prompts.
+Not in this phase: speech and image models, running prompts.
 
 Mock additions: load, load-progress, unload and status transitions with simulated durations; quant
 variants; failure injection; a memory warning on demand.
@@ -460,83 +461,15 @@ Real-machine script (run on the RTX machine alone while the Lenovo was offline a
 Exit checklist
 - [ ] Phase gate passes. Tag v0.8 marks milestone M2.
 
-## Phase 9: Transcription
+## Phase 9: Transcription (removed)
 
-**You can** race speech-to-text across machines and get processing time, real-time factor and word error
-rate.
-Needs: 8. Size: M. Cites PLAN.md 2.4, 4.2.
+Built in v0.9: speech-to-text raced on a TRANSCRIBE tab, with real-time factor and word error rate.
+Removed in phase 28 at Mani's request; `docs/phases/phase-09.md` keeps the record.
 
-Scope
-- TRANSCRIBE tab. Per machine: model (tiny to large-v3, or a Hugging Face id), engine (transformers, gguf,
-  mtmd) and device, with availability from STT status. The engine and device that actually served are read
-  back and shown.
-- Audio: a bundled clip of LibriSpeech test-clean utterances from one speaker (CC BY 4.0, verified
-  transcripts), a "long" preset that repeats it to N minutes as 16 kHz mono WAV, or an uploaded file with
-  optional reference text.
-- Each round: make sure the model is loaded (the sidecar unloads after five idle minutes), clear the
-  monitor, send with `verbose_json` and an explicit language, stamp body sent and response start, then read
-  the monitor row.
-- Metrics: upload time, processing time (client and server), real-time factor, model load time, and word
-  error rate after normalising case, punctuation and numbers.
-- Transcripts side by side, with differences from the reference highlighted.
-- Rounds, statistics, telemetry, scoreboard and exports come from phases 5 to 8.
+## Phase 10: Image generation (removed)
 
-Not in this phase: segment timestamps, which the local engines do not return.
-
-Mock additions: STT status, load, unload and transcription routes; processing delay per audio second by
-profile; deterministic word errors; idle unload on a short test timer.
-
-Automated tests
-- Unit: WER normalisation and alignment; WAV concatenation; the upload and processing split.
-- End-to-end, also the manual demo script: a transcription race on the mocks shows real-time factor and
-  WER.
-
-Real-machine script (prerequisites: the same STT model on both machines; whisper-server built, open
-question 2. In phase 9 only pre-flight ran, on the RTX machine: a race loads a speech model next to the
-chat model, which waits for Mani's go-ahead)
-1. Run large-v3-turbo with the gguf engine on both machines for three rounds.
-2. Confirm the served engine on each machine. A Mac without whisper-server must show that it fell back to
-   transformers.
-
-Exit checklist
-- [ ] Phase gate passes.
-
-## Phase 10: Image generation
-
-**You can** race image generation with a live step timeline and see the images side by side.
-Needs: 8. Size: M. Cites PLAN.md 2.5, 4.3.
-
-Scope
-- IMAGE tab. Per machine image model load: repo, checkpoint file or quant, memory mode, speed mode (off by
-  default), quant options. Resolved settings are read back from image status: engine, device, dtype,
-  transformer quant, offload policy, speed optimisations.
-- Pre-flight warns when resolved settings differ, which is expected across CUDA and Apple Silicon, and the
-  report prints them.
-- GPU hand-off: loading an image model evicts the chat model on that machine. The UI says so, and the
-  session can reload the previous text model at the end.
-- Generation with a fixed prompt, size, steps, guidance and seed. Generate-progress is polled at 10 Hz and
-  the image is fetched from the gallery.
-- Metrics: load time, time to first step, steps per second, total, decode tail, seconds per image, energy
-  per image. Step times have 100 ms resolution, which the UI states.
-- Images side by side with their seeds and settings.
-
-Not in this phase: image editing workflows, LoRAs, video.
-
-Mock additions: image status, load, load-progress, generate, generate-progress, gallery file and unload; a
-step clock per profile; a deterministic PNG per seed; chat eviction on image load.
-
-Automated tests
-- Unit: step rate and decode tail from progress timelines; eviction handling.
-- End-to-end, also the manual demo script: an image race on the mocks shows progress and both images.
-
-Real-machine script (prerequisite: the same image model and quant on both machines, open question 3. In
-phase 10 only pre-flight and the model list ran, on the RTX machine: a race unloads its chat model, which
-waits for Mani's go-ahead)
-1. Run three rounds at 1024 by 1024 with a fixed seed.
-2. Record the resolved settings of both machines in the phase record.
-
-Exit checklist
-- [ ] Phase gate passes. Tag v1.0 marks milestone M3.
+Built in v1.0: image generation raced on an IMAGE tab, with a live step timeline and the images side by
+side. Removed in phase 28 at Mani's request; `docs/phases/phase-10.md` keeps the record.
 
 ## Phase 11: Throughput mode
 
@@ -1010,7 +943,7 @@ Scope
 - **Busy GPU**: with telemetry on, a round is flagged when a machine's GPU read more than 25 percent
   busy (median) in the pause before its request.
 - **Frozen prompts**: a test holds a hash of every standard prompt's text.
-- Not in scope: graded answers (phases 27 and 28), a harness (phase 29), the standard verdict in runs
+- Not in scope: graded answers (phases 27 and 28), a harness (phase 30), the standard verdict in runs
   sent to LLM Bench (its schema lives in the other repo).
 
 Automated tests
@@ -1063,20 +996,63 @@ Scope
 - Not in scope: HumanEval+'s extra tests, other languages, sending pack runs to LLM Bench (its schema
   lives in the other repo).
 
-## Phase 28: More graded tests and a llama-bench-style speed test
+## Phase 28: Skills, a scorecard, and text only
 
-**You can** grade reasoning and instruction following against answer keys, check a model as a
-security reviewer, and compare speed with llama.cpp's own numbers. Needs: 27. Size: L.
+**You can** press one button and get a model on a machine summed up in two scores, how good its
+answers are and how fast it is, that compare with any other day's. Transcription and image
+generation are gone.
 
-Scope
-- **Reasoning**: a fixed subset of GSM8K (MIT), answers graded by the final number.
-- **Instruction following**: IFEval-style rules a program can check (Apache-2.0 source).
-- **Security review**: short code files and configs with planted vulnerabilities and clean decoys;
-  findings in a fixed format (file, line, kind) scored by precision and recall against the key.
-- **llama-bench-style speed**: prompt processing at 512 tokens and generation of 128, at fixed
-  context depths (0, 4K, 16K), so numbers line up with what llama.cpp users post.
+Why: Mani's one real HumanEval · quick race ended 40 against 39 of 41, so HumanEval cannot tell his
+models apart; the old prompts other than HumanEval were not graded at all; and the suite score
+averaged unlike prompts into numbers that said little.
 
-## Phase 29: Agentic coding with a pinned harness (only if wanted)
+- **Removed**: the Transcribe and Image tabs, their routes, metrics, stand-ins and tests. Saved races
+  of theirs stay on disk, untouched, and are skipped at start with one log line. The published
+  schemas keep their fields and values.
+- **Five skill packs**, 140 problems made for this project: Reasoning, Instructions, Code · hard,
+  Security review, Long recall. Graded by a program.
+- **Speed prompts**: Speed · short (the old Fixed length), Speed · 4K, Speed · 16K.
+- **The Code prompt is graded** by hidden tests.
+- **Standard version 3**: graded tests without thinking at temperature 0.
+- **Scorecard**: Quality, Speed, right answers a minute and a watt-hour, a tested verdict, and a
+  board of every comparable scorecard. New standard suites. The suite score is gone.
+- Prompts are grouped by what they measure. No prompt was changed or dropped.
+
+The earlier plan for this phase, subsets of GSM8K and IFEval and llama-bench's own depths, was
+replaced by the above: models have trained on those problems.
+
+Tests:
+
+- Every reference answer passes its own key in the real grader, a lazy answer fails, and one answer
+  does not pass a whole pack; a hash pins every prompt and key.
+- Browser: a Security review race and a whole Scorecard suite on the stand-ins.
+
+- [x] Phase gate passes on stand-ins; how hard the packs are for real models waits for a run on
+  real machines.
+
+## Phase 29: Twelve more skills and the Deep suite
+
+**You can** see what a model is good at, skill by skill, from maths and physics to honesty and tool
+calling, in one long suite with a Quality score of its own.
+
+- **Twelve graded tests** of 20 problems each, all chosen by Mani: Maths, Physics, Physical
+  intuition, Science, Patterns, Trick questions, Spatial, Planning, Honesty, Tool calling, Bug
+  fixing, Languages (Finnish, German, Spanish, Farsi).
+- **Deep** and **Deep · thinking** suites: the speed prompts and all 17 skills. The Scorecard keeps
+  its five.
+- Plans are carried out by a program, so any plan that works passes; Honesty counts answers made up
+  and answers held back.
+
+Tests:
+
+- Every reference passes its own key; every planted bug fails its hidden tests; a hash pins every
+  problem and key. A second solver in Python agreed on every computed answer.
+- Browser: a whole Deep suite on the stand-ins.
+
+- [x] Phase gate passes on stand-ins; how hard the tests are for real models waits for a run on
+  real machines.
+
+## Phase 30: Agentic coding with a pinned harness (only if wanted)
 
 **You can** compare models as coding agents: OpenCode, at one pinned version and configuration,
 works on a small fixture repository with a task and hidden tests, and the app grades the result.
@@ -1103,8 +1079,8 @@ harness version is part of every result. Needs: 28. Size: L.
 | 1 | Unsloth running, LAN access on, an API key |
 | 2 | the chosen text model and quant downloaded |
 | 3 to 8 | nothing new |
-| 9 | the chosen STT model downloaded, whisper-server built |
-| 10 | the chosen image model and quant downloaded |
+| 9 | removed |
+| 10 | removed |
 | 11 | nothing new |
 | 12 | removed |
 | 13 | nothing new |
@@ -1123,9 +1099,7 @@ harness version is part of every result. Needs: 28. Size: L.
 | Question from PLAN.md section 13 | Needed by |
 |---|---|
 | 1. Models, quants, and GGUF or MLX on the Mac | phase 2 real-machine script |
-| 2. whisper-server on each machine | phase 9 |
-| 3. Image model and quant, speed mode baseline | phase 10 |
-| 4. Bundled audio or your own files | phase 9, with bundled LibriSpeech as the default |
+| 2 to 4. Speech and image models | nothing: phases 9 and 10 were removed |
 | 5. Unsloth version per machine | phase 1, which the probe answers |
 
 ## Risks
@@ -1138,15 +1112,13 @@ harness version is part of every result. Needs: 28. Size: L.
 | Speculative decoding engages differently per machine | 2 to 6 | sent explicitly, off by default, read back and compared |
 | Prefix cache makes later rounds look fast | 5 and 6 | cold mode by default, cache flags on every run |
 | Telemetry polling slows the machine under test | 7 | off switch, cost measured once |
-| Loading an image model evicts the chat model | 10 | explicit hand-off, optional reload afterwards |
-| Image settings resolve differently per platform | 10 | settings read back, printed, warned about |
 | A cloud key leaks or reaches the wrong provider | 14 | kept like Unsloth keys, never in results or the browser, saved keys used only for their own provider |
 | A provider changes its API or model list | 14 | contracts in one module, fake providers copy them, errors shown in the provider's words |
 | A shared record leaks something private | 17 | a strict schema of allowed fields, redaction, the prompt opt-in, a full preview before sending |
 | A web page makes the app act for it | 17 | cross-site requests that change anything are refused |
 | Docker's network adds time to the numbers | 20 | the same races compared through `npm start` and the container |
 | Someone on the network uses the app, its keys or its machines | 21 | optional password, keys bound to their addresses, cross-site and host checks, strict headers |
-| A machine or service answers with endless or huge data | 21 | size limits on every answer and stream, bounded parsing, word error rate skipped past a size |
+| A machine or service answers with endless or huge data | 21 | size limits on every answer and stream, bounded parsing |
 
 ## Phase record template
 

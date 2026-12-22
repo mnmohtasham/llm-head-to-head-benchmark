@@ -206,7 +206,7 @@ function Stats({ report }: { report: ProbeReport }) {
 }
 
 function Details({ report }: { report: ProbeReport }) {
-  const keys = (['text', 'stt', 'image', 'telemetry'] as const).filter(
+  const keys = (['text', 'telemetry'] as const).filter(
     (key) => report.capabilities[key].status !== 'unknown',
   );
   if (keys.length === 0) return null;

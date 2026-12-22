@@ -119,7 +119,6 @@ export function RunMetrics({ run }: { run: RunView }) {
           data-grade={run.grade.status}
         >
           {run.grade.item}: {GRADE_LABELS[run.grade.status]}
-          {run.grade.passed ? ' its hidden tests' : ''}
           {run.grade.ms !== null && run.grade.status !== 'timeout' ? ` in ${run.grade.ms} ms` : ''}
           {run.grade.detail ? <span className="grade-detail">{run.grade.detail}</span> : null}
         </p>

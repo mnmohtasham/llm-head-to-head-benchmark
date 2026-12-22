@@ -1,3 +1,4 @@
+import { summarizeSuite } from '../src/scorecard';
 import { describe, expect, it } from 'vitest';
 import { sessionRequestSchema, type SessionView } from '../src/session';
 import {
@@ -12,7 +13,6 @@ import {
   suiteResults,
   suiteRows,
   suiteSize,
-  summarizeSuite,
   type Suite,
   type SuiteRace,
 } from '../src/suite';

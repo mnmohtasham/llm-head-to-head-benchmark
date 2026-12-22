@@ -1,4 +1,4 @@
-import { textOnlyServer, type TelemetryStreamMessage } from '@duel/shared';
+import { otherServer, type TelemetryStreamMessage } from '@duel/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { STREAM_HEADERS } from '../headers';
@@ -41,7 +41,7 @@ export function registerTelemetryRoutes(
         store
           .list()
           // Cloud models and every server but Unsloth have no hardware routes to read.
-          .filter((m) => !m.cloud && !textOnlyServer(m.server))
+          .filter((m) => !m.cloud && !otherServer(m.server))
           .map((m) => m.id),
       );
       // `?machines=a&machines=b` arrives as a list, which has no `split`.

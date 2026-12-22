@@ -37,7 +37,7 @@ const SERVER_HELP: Record<
   },
   lmstudio: {
     setup:
-      'LM Studio races text only. In LM Studio, turn on Serve on Local Network (Developer → Server Settings) so this computer can reach it.',
+      'LM Studio reports no hardware readings. In LM Studio, turn on Serve on Local Network (Developer → Server Settings) so this computer can reach it.',
     keyLabel: 'API token (optional)',
     keyPlaceholder: 'Only if LM Studio requires one',
     keyHint:
@@ -45,7 +45,7 @@ const SERVER_HELP: Record<
   },
   ollama: {
     setup:
-      'Ollama races text only. Start it with OLLAMA_HOST=0.0.0.0 so this computer can reach it, and load the model to race on the Models tab.',
+      'Ollama reports no hardware readings. Start it with OLLAMA_HOST=0.0.0.0 so this computer can reach it, and load the model to race on the Models tab.',
     keyLabel: 'API key (optional)',
     keyPlaceholder: 'Only if a proxy in front of Ollama asks for one',
     keyHint:
@@ -53,7 +53,7 @@ const SERVER_HELP: Record<
   },
   'openai-compatible': {
     setup:
-      'For llama.cpp’s llama-server, vLLM, SGLang and other servers with /v1/chat/completions. They race text only, with the model the server was started with. Start it listening on the network (--host 0.0.0.0).',
+      'For llama.cpp’s llama-server, vLLM, SGLang and other servers with /v1/chat/completions. They report no hardware readings, and race the model the server was started with. Start it listening on the network (--host 0.0.0.0).',
     keyLabel: 'API key (optional)',
     keyPlaceholder: 'Only if the server was started with one',
     keyHint:

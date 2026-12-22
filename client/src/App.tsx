@@ -4,15 +4,7 @@ import { api, messageOf } from './api';
 import type { LogEntry, NewLogEntry } from './components/LogPanel';
 import type { Page } from './components/TopBar';
 // Each page is fetched the first time its tab is opened.
-import {
-  ImagePage,
-  MachinesPage,
-  ModelsPage,
-  ResultsPage,
-  SuitesPage,
-  TextPage,
-  TranscribePage,
-} from './LazyPages';
+import { MachinesPage, ModelsPage, ResultsPage, SuitesPage, TextPage } from './LazyPages';
 
 let nextLogId = 1;
 
@@ -20,10 +12,6 @@ function pageFromHash(): Page {
   if (window.location.hash === '#/models') return 'models';
   if (window.location.hash === '#/text' || window.location.hash.startsWith('#/text/'))
     return 'text';
-  if (window.location.hash === '#/transcribe' || window.location.hash.startsWith('#/transcribe/'))
-    return 'transcribe';
-  if (window.location.hash === '#/image' || window.location.hash.startsWith('#/image/'))
-    return 'image';
   if (window.location.hash === '#/suites' || window.location.hash.startsWith('#/suites/'))
     return 'suites';
   // #/results?compare=… and #/results?history=… open a comparison or a history there.
@@ -36,8 +24,6 @@ const TITLES: Record<Page, string> = {
   machines: 'Machines',
   models: 'Models',
   text: 'Text',
-  transcribe: 'Transcribe',
-  image: 'Image',
   suites: 'Suites',
   results: 'Results',
 };
@@ -92,8 +78,8 @@ export function App() {
     };
   }, []);
 
-  // Cloud models race only on the Text tab, and the other local servers race text and have their
-  // own Models panes; the other tabs need a machine running Unsloth.
+  // On the Models tab, cloud models have nothing to load, and the servers other than Unsloth have
+  // panes of their own.
   const unsloth = useMemo(
     () => machines?.filter((m) => !m.cloud && m.server === 'unsloth') ?? null,
     [machines],
@@ -114,10 +100,6 @@ export function App() {
       ) : null}
       {page === 'text' ? (
         <TextPage machines={machines} loadError={loadError} log={log} addLog={addLog} />
-      ) : page === 'transcribe' ? (
-        <TranscribePage machines={unsloth} loadError={loadError} log={log} addLog={addLog} />
-      ) : page === 'image' ? (
-        <ImagePage machines={unsloth} loadError={loadError} log={log} addLog={addLog} />
       ) : page === 'suites' ? (
         <SuitesPage machines={machines} loadError={loadError} />
       ) : page === 'results' ? (

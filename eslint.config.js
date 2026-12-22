@@ -12,7 +12,7 @@ export default defineConfig(
       '**/dist/**',
       'data/**',
       '.demo-data/**',
-      'e2e/.data/**',
+      'e2e/.data*/**',
       'e2e/test-results/**',
       'e2e/playwright-report/**',
       'coverage/**',

@@ -29,13 +29,45 @@ pyodide.unregisterJsModule('js');
 pyodide.unregisterJsModule('pyodide_js');
 
 pyodide.runPython(`
-import sys, builtins
+import sys, builtins, types
 for _name in ('js', 'pyodide_js', 'pyodide.code', 'pyodide.ffi', 'pyodide.http',
               'pyodide.webloop', '_pyodide._base', 'pyodide_http', 'micropip'):
     sys.modules[_name] = None
+
+def _pytest():
+    """A stand-in for pytest, which models import for the tests they add: nothing here runs them."""
+    module = types.ModuleType('pytest')
+
+    class _Mark:
+        def __getattr__(self, name):
+            return lambda *args, **kwargs: (args[0] if len(args) == 1 and callable(args[0]) else lambda f: f)
+
+    class _Raises:
+        def __init__(self, *args, **kwargs):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, kind, value, trace):
+            return kind is not None
+
+    module.mark = _Mark()
+    module.raises = _Raises
+    module.fixture = lambda *args, **kwargs: args[0] if args and callable(args[0]) else lambda f: f
+    module.param = lambda *args, **kwargs: args
+    module.approx = lambda value, *args, **kwargs: value
+    module.main = lambda *args, **kwargs: 0
+    return module
+
+sys.modules['pytest'] = _pytest()
 _KEPT_MODULES = dict(sys.modules)
 _KEPT_BUILTINS = dict(builtins.__dict__)
 _KEPT_LIMIT = sys.getrecursionlimit()
+
+def _scope():
+    """The names an answer runs in: a module of its own, so its "__main__" block does not run."""
+    module = types.ModuleType('answer')
+    sys.modules['answer'] = module
+    return module.__dict__
 
 def _restore():
     """Undo what one answer did to the interpreter, so it cannot touch the next answer's grade."""
@@ -48,6 +80,7 @@ def _restore():
     sys.setrecursionlimit(_KEPT_LIMIT)
 `);
 const restore = pyodide.globals.get('_restore');
+const newScope = pyodide.globals.get('_scope');
 
 // Nothing in JavaScript that reaches the network or the process stays within reach.
 for (const name of [
@@ -85,7 +118,7 @@ const lines = createInterface({ input: stdin });
 for await (const line of lines) {
   if (!line.trim()) continue;
   const job = JSON.parse(line);
-  const scope = pyodide.toPy({ __name__: '__main__' });
+  const scope = newScope();
   const started = performance.now();
   let status = 'pass';
   let detail = null;

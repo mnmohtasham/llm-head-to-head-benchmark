@@ -186,29 +186,6 @@ describe('Ollama machines', () => {
     });
     expect(wrong.statusCode).toBe(400);
   });
-
-  it('races text only', async () => {
-    const target = await add('ollama', ollama.url);
-    const answer = await ctx.app.inject({
-      method: 'POST',
-      url: '/api/sessions',
-      payload: {
-        workload: 'transcribe',
-        machineIds: [target.id],
-        config: { audio: { kind: 'clip' }, model: 'large-v3-turbo' },
-        plan: ONE_ROUND,
-        acknowledgeWarnings: true,
-      },
-    });
-    if (answer.statusCode === 201) {
-      const id = answer.json<SessionView>().id;
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      const view = (await ctx.app.inject({ url: `/api/sessions/${id}` })).json<SessionView>();
-      expect(JSON.stringify(view)).toMatch(/runs Ollama, which races text only/);
-    } else {
-      expect(answer.statusCode).toBe(400);
-    }
-  });
 });
 
 describe('OpenAI-compatible machines', () => {

@@ -71,7 +71,6 @@ export interface Profile {
   startupMs: number;
   /** Time per streamed token: 36 ms is about 28 tokens per second. */
   tokenMs: number;
-  stt: { transformers: boolean; gguf: boolean; mtmd: boolean };
 }
 
 export const PROFILES: Record<ProfileName, Profile> = {
@@ -181,7 +180,6 @@ export const PROFILES: Record<ProfileName, Profile> = {
     loadMs: 2500,
     startupMs: 380,
     tokenMs: 36,
-    stt: { transformers: true, gguf: false, mtmd: true },
   },
   'linux-cuda': {
     name: 'linux-cuda',
@@ -319,7 +317,6 @@ export const PROFILES: Record<ProfileName, Profile> = {
     loadMs: 1600,
     startupMs: 200,
     tokenMs: 23,
-    stt: { transformers: true, gguf: true, mtmd: true },
   },
 };
 

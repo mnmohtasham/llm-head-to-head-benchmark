@@ -9,7 +9,6 @@ import {
   type LoadJob,
   type LoadSettings,
   type ModelStatus,
-  type RestoreOutcome,
 } from '@duel/shared';
 import type { LoadManager } from './loads';
 import type { ModelCatalog } from './models';
@@ -82,32 +81,4 @@ export async function startChatReload(
     ...changes,
   };
   return { job: deps.loads.start(machine, model, status.quant, settings) };
-}
-
-/** Loads a machine's chat model again after an image race pushed it out, and waits for it. */
-export function chatRestorer(
-  deps: Deps,
-): (machine: StoredMachine, status: ModelStatus) => Promise<RestoreOutcome> {
-  return async (machine, status) => {
-    const base = { model: status.activeModel ?? '', quant: status.quant };
-    const started = await startChatReload(deps, machine, status);
-    if ('error' in started) {
-      return {
-        ...base,
-        state: started.skipped ? 'skipped' : 'failed',
-        error: started.error,
-        durationMs: null,
-      };
-    }
-    await deps.loads.settled(machine.id);
-    const job = deps.loads.job(machine.id);
-    return job?.state === 'loaded'
-      ? { ...base, state: 'loaded', error: null, durationMs: job.durationMs }
-      : {
-          ...base,
-          state: 'failed',
-          error: job?.error ?? 'The load did not finish.',
-          durationMs: job?.durationMs ?? null,
-        };
-  };
 }

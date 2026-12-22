@@ -1,14 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CloudModel } from '../src/cloud';
 import type { MachineProvenance, SessionView } from '../src/session';
-import {
-  deviceRuns,
-  promptKey,
-  quantOfFile,
-  runColumns,
-  runsCsv,
-  type DeviceRun,
-} from '../src/runs';
+import { deviceRuns, promptKey, runColumns, runsCsv, type DeviceRun } from '../src/runs';
 import { makeRun, makeSession, makeStatus } from './make';
 
 function provenance(machineId: string, over: Partial<MachineProvenance> = {}): MachineProvenance {
@@ -21,11 +14,6 @@ function provenance(machineId: string, over: Partial<MachineProvenance> = {}): M
     statusBefore: makeStatus({ totalLayers: 34 }),
     statusAfter: null,
     request: { model: 'unsloth/Qwen3.8-27B-GGUF', enable_thinking: true, reasoning_effort: 'low' },
-    sttBefore: null,
-    sttAfter: null,
-    imageBefore: null,
-    imageAfter: null,
-    restore: null,
     ...over,
   };
 }
@@ -199,14 +187,6 @@ describe('device runs', () => {
     });
     expect(text(cloud, 'kvCache')).toBe('—');
   });
-
-  it('finds the quant in a GGUF file name', () => {
-    expect(quantOfFile('flux-2-klein-4b-Q4_K_M.gguf')).toBe('Q4_K_M');
-    expect(quantOfFile('models/Qwen-Image-2.1-UD-Q4_K_XL.gguf')).toBe('UD-Q4_K_XL');
-    expect(quantOfFile('flux-2-klein-9b-BF16.gguf')).toBe('BF16');
-    expect(quantOfFile('model.safetensors')).toBeNull();
-    expect(quantOfFile(null)).toBeNull();
-  });
 });
 
 describe('columns and CSV', () => {
@@ -215,7 +195,6 @@ describe('columns and CSV', () => {
     expect(textIds).toEqual(
       expect.arrayContaining(['gpu', 'kvCache', 'gpuLayers', 'slots', 'metric:decode']),
     );
-    expect(runColumns('image').map((c) => c.id)).not.toContain('kvCache');
     const all = runColumns('all');
     expect(all.map((c) => c.id)).toContain('headline');
     expect(all.some((c) => c.id.startsWith('metric:'))).toBe(false);

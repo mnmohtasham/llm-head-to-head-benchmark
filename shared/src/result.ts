@@ -46,17 +46,18 @@ const runSchema = z.object({
   loopLagMs: z.object({ max: z.number(), p99: z.number() }).nullable(),
   /** The workload's metrics for this run, by the keys in `metricDefinitions`. */
   metrics: z.record(z.string(), z.union([z.number(), z.string(), z.null()])),
-  /** The full measurements of the run, by workload: client, server, transcription, image, throughput. */
+  /** The full measurements of the run, by part: client, server, throughput. */
   details: z.object({
     client: looseObject.nullable(),
     server: looseObject.nullable(),
+    /** Always null since 3.0: they belonged to workloads that were removed. */
     transcription: looseObject.nullable(),
     image: looseObject.nullable(),
     throughput: looseObject.nullable(),
     /** Always null: it belonged to a video encode workload that was removed. */
     command: looseObject.nullable(),
   }),
-  /** Text runs: what the model thought and answered. */
+  /** What the model thought and answered; null in files of the workloads that were removed. */
   text: z.object({ reasoning: z.string(), answer: z.string() }).nullable(),
   /** Hardware readings around the run, and the energy they add up to. */
   telemetry: looseObject.nullable(),
@@ -103,6 +104,7 @@ export const resultSchema = z.object({
     build: z.string().nullable(),
     sessionSchemaVersion: z.number().int(),
   }),
+  /** Always `text` since 3.0; older files also hold transcription and image races. */
   workload: z.enum(['text', 'transcribe', 'image']),
   /** The metric set: the workload, with text split into latency and throughput. */
   kind: z.enum(['text', 'throughput', 'transcribe', 'image']),
@@ -145,6 +147,7 @@ export const resultSchema = z.object({
       state: z.object({
         textBefore: looseObject.nullable(),
         textAfter: looseObject.nullable(),
+        /** The next five are always null since 3.0: they belonged to workloads that were removed. */
         sttBefore: looseObject.nullable(),
         sttAfter: looseObject.nullable(),
         imageBefore: looseObject.nullable(),
@@ -156,8 +159,9 @@ export const resultSchema = z.object({
       /** The exact request body the machine received, without keys. */
       request: looseObject.nullable(),
       /**
-       * Text races: whether this machine's run was a standard test under the given version of the
-       * standard conditions, and what kept it from being one. Null for the other workloads; absent
+       * Whether this machine's run was a standard test under the given version of the
+       * standard conditions, and what kept it from being one. Null in files of the
+       * workloads that were removed; absent
        * in files from before Model Duel 2.6.
        */
       standard: z
@@ -344,7 +348,6 @@ export function buildResult(
   const machineIndex = new Map(session.machines.map((m, i) => [m.id, i]));
   const index = (id: string | null) => (id === null ? null : (machineIndex.get(id) ?? null));
   const setup = setupTable(view);
-  const text = session.workload === 'text';
 
   const round = (r: StoredSession['rounds'][number], warmup: boolean) => ({
     index: r.index,
@@ -376,14 +379,14 @@ export function buildResult(
         {
           client: asObject(run.client),
           server: asObject(run.server),
-          transcription: asObject(run.transcription),
-          image: asObject(run.image),
+          transcription: null,
+          image: null,
           throughput: asObject(run.throughput),
           command: null,
         },
         hosts,
       ),
-      text: text ? { reasoning: run.reasoning, answer: run.answer } : null,
+      text: { reasoning: run.reasoning, answer: run.answer },
       telemetry: asObject(run.telemetry),
       timeline: run.timeline,
       events: redactEvents(run.raw, hosts),
@@ -395,7 +398,6 @@ export function buildResult(
   const stats = sessionStats(view);
   const byMachine = (id: string | null) => index(id);
   const standardOf = (machineId: string, p: (typeof session.provenance)[number] | null) => {
-    if (session.workload !== 'text') return null;
     const local = !p?.cloud;
     const deviations = runStandardDeviations(
       session.config,
@@ -455,11 +457,11 @@ export function buildResult(
           {
             textBefore: asObject(p?.statusBefore),
             textAfter: asObject(p?.statusAfter),
-            sttBefore: asObject(p?.sttBefore),
-            sttAfter: asObject(p?.sttAfter),
-            imageBefore: asObject(p?.imageBefore),
-            imageAfter: asObject(p?.imageAfter),
-            restore: asObject(p?.restore),
+            sttBefore: null,
+            sttAfter: null,
+            imageBefore: null,
+            imageAfter: null,
+            restore: null,
             agent: null,
           },
           hosts,

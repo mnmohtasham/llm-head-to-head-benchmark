@@ -4,8 +4,9 @@ import {
   DEFAULT_SAMPLING,
   MAX_CONCURRENCY,
   isPack,
-  packProblems,
+  PACK_SIZES,
   PRESETS,
+  standardSampling,
   suggestedMaxTokens,
   serverName,
   sessionRequestSchema,
@@ -48,6 +49,7 @@ import {
   Toggle,
   usePlan,
 } from '../components/RaceParts';
+import { PresetChips } from '../components/PresetChips';
 import { RunMetrics } from '../components/RunMetrics';
 import { ThroughputTable } from '../components/ThroughputTable';
 import { RunPane } from '../components/RunPane';
@@ -107,6 +109,11 @@ function describeRun(run: RunView): string {
     : `First word ${formatMsValue(c.firstAnswerMs)}, first token ${formatMsValue(c.ttftMs)}, ${formatRate(c.decodeTokPerSec, 'tok/s')}.`;
 }
 
+/** The temperature a graded test without thinking starts from: its standard one. */
+const GREEDY_TEMPERATURE = '0';
+const isGreedy = (preset: PresetId, thinking: boolean) =>
+  standardSampling(preset, thinking).temperature === 0;
+
 export function TextPage({ machines, loadError, log, addLog }: Props) {
   // The settings of the last race, or of the form as it was left: they carry over to the next.
   const [remembered] = useState(readTextMemory);
@@ -139,6 +146,10 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
     ...DEFAULT_SAMPLING_TEXT,
     ...remembered.sampling,
   }));
+  /** Temperature typed for a graded test without thinking, whose standard is 0. */
+  const [greedyTemperature, setGreedyTemperature] = useState(
+    remembered.greedyTemperature ?? GREEDY_TEMPERATURE,
+  );
   const fillPlan = plan.fill;
 
   // Every change is kept, so the next race and the next visit start from these settings. Until
@@ -156,6 +167,7 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
       mode,
       concurrency,
       sampling,
+      greedyTemperature,
       plan: {
         rounds: plan.rounds,
         warmup: plan.warmup,
@@ -175,6 +187,7 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
     mode,
     concurrency,
     sampling,
+    greedyTemperature,
     plan.rounds,
     plan.warmup,
     plan.settleSeconds,
@@ -193,13 +206,13 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
     setMode('latency');
     setConcurrency(DEFAULT_CONCURRENCY);
     setSampling(DEFAULT_SAMPLING_TEXT);
+    setGreedyTemperature(GREEDY_TEMPERATURE);
     fillPlan(DEFAULT_PLAN);
     forgetText();
   };
 
   const fillForm = useCallback(
     (view: SessionView) => {
-      if (view.workload !== 'text') return;
       if (view.config.preset === 'custom') setPrompt(view.config.prompt);
       // The race's own value, whichever way thinking ends up for the models loaded now.
       const tokens = String(view.config.maxTokens);
@@ -214,14 +227,17 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
       setPrefill(view.config.prefill);
       setMode(view.config.mode);
       setConcurrency(String(view.config.concurrency));
-      setSampling({
-        temperature: String(view.config.sampling.temperature),
+      const temperature = String(view.config.sampling.temperature);
+      const greedy = isGreedy(view.config.preset, view.config.thinking);
+      if (greedy) setGreedyTemperature(temperature);
+      setSampling((current) => ({
+        temperature: greedy ? current.temperature : temperature,
         topP: String(view.config.sampling.topP),
         topK: String(view.config.sampling.topK),
         minP: String(view.config.sampling.minP),
         repetitionPenalty: String(view.config.sampling.repetitionPenalty),
         seed: String(view.config.sampling.seed),
-      });
+      }));
       fillPlan(view.plan);
       const known = new Set((machines ?? []).map((m) => m.id));
       const ids = view.machines.map((m) => m.id).filter((id) => known.has(id));
@@ -229,7 +245,7 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
     },
     [machines, fillPlan],
   );
-  const race = useRace({ workload: 'text', machines, addLog, describeRun, onOpen: fillForm });
+  const race = useRace({ machines, addLog, describeRun, onOpen: fillForm });
   const { session, running } = race;
 
   useEffect(() => {
@@ -319,6 +335,7 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
   // checked: latency mode hides Requests at once, and warm prefill sends no seed.
   // A graded test is always raced in latency mode, whatever the form last held.
   const sentMode: TextMode = isPack(preset) ? 'latency' : mode;
+  const greedy = isGreedy(preset, thinks);
   const draft = textConfigSchema.safeParse({
     mode: sentMode,
     concurrency: sentMode === 'throughput' ? fieldNumber(concurrency) : undefined,
@@ -329,7 +346,7 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
     reasoningEffort: effortValue && effortLevels.includes(effortValue) ? effortValue : null,
     prefill,
     sampling: {
-      temperature: fieldNumber(sampling.temperature),
+      temperature: fieldNumber(greedy ? greedyTemperature : sampling.temperature),
       topP: fieldNumber(sampling.topP),
       topK: fieldNumber(sampling.topK),
       minP: fieldNumber(sampling.minP),
@@ -585,22 +602,12 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
               <span className="field-label" id="preset-label">
                 Prompt
               </span>
-              <div className="toggle-chips" role="radiogroup" aria-labelledby="preset-label">
-                {PRESETS.map((option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={preset === option.id}
-                    className={`toggle-chip${preset === option.id ? ' toggle-chip-on' : ''}`}
-                    onClick={() => setPreset(option.id)}
-                    disabled={running}
-                    title={option.description}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
+              <PresetChips
+                labelId="preset-label"
+                selected={[preset]}
+                onPick={setPreset}
+                disabled={running}
+              />
               {preset === 'custom' ? (
                 <textarea
                   id="run-prompt"
@@ -795,13 +802,12 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
                     <input
                       id={`sampling-${key}`}
                       inputMode="decimal"
-                      value={sampling[key]}
-                      onChange={(event) =>
-                        setSampling((currentSampling) => ({
-                          ...currentSampling,
-                          [key]: event.target.value,
-                        }))
-                      }
+                      value={key === 'temperature' && greedy ? greedyTemperature : sampling[key]}
+                      onChange={(event) => {
+                        const { value } = event.target;
+                        if (key === 'temperature' && greedy) setGreedyTemperature(value);
+                        else setSampling((current) => ({ ...current, [key]: value }));
+                      }}
                       disabled={running || (key === 'seed' && prefill === 'warm')}
                     />
                   </div>
@@ -809,6 +815,9 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
               </div>
               <p className="field-hint">
                 Every field is sent to every machine. The seed goes out with cold prefill only.
+                {greedy
+                  ? ' A graded test without thinking has a temperature of its own, 0 by default, so a rerun gives the same answers.'
+                  : ''}
                 {cloudModels.length > 0
                   ? ' Cloud models get only the fields their API takes, and newer ones none.'
                   : ''}
@@ -818,7 +827,7 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
               plan={plan}
               running={running}
               sharing={sharing}
-              fixedRounds={isPack(preset) ? packProblems(preset).length : null}
+              fixedRounds={isPack(preset) ? PACK_SIZES[preset] : null}
             />
             <div className="remembered-line">
               <p className="field-hint" data-testid="text-remembered">
@@ -906,7 +915,7 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
         {session && round && !running ? (
           <CodeCheck
             sessionId={session.id}
-            prompt={session.workload === 'text' ? session.config.prompt : null}
+            prompt={session.config.prompt}
             runs={round.runs}
             colorOf={colorOf}
           />

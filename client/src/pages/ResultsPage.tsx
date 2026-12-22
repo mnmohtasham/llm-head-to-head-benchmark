@@ -20,7 +20,7 @@ import { RunHistory } from '../components/RunHistory';
 import { ShareDialog, ShareSettingsDialog } from '../components/ShareDialogs';
 import { TopBar } from '../components/TopBar';
 
-const KINDS: readonly MetricKind[] = ['text', 'throughput', 'transcribe', 'image'];
+const KINDS: readonly MetricKind[] = ['text', 'throughput'];
 const SHOWN_STATES = new Set(['done', 'partial']);
 /** Filters shown up front; the others wait under More filters. */
 const MAIN_FILTERS = new Set([
@@ -380,8 +380,8 @@ export function ResultsPage() {
           <section className="empty">
             <h2 className="section-title">No finished races yet</h2>
             <p className="muted">
-              Race your machines on the <a href="#/text">Text</a> tab, or any other workload. Every
-              race shows up here when it ends.
+              Race your machines on the <a href="#/text">Text</a> tab. Every race shows up here when
+              it ends.
             </p>
           </section>
         ) : null}
@@ -827,7 +827,7 @@ const ResultRow = memo(function ResultRow({
             }
           >
             {column.id === 'date' ? (
-              <a href={`#/${run.workload}/${run.sessionId}`}>{column.text(run)}</a>
+              <a href={`#/text/${run.sessionId}`}>{column.text(run)}</a>
             ) : (
               column.text(run)
             )}

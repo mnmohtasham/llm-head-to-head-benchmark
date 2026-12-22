@@ -46,21 +46,21 @@ Authorization: Bearer <token>        (from the user's LLM Bench account page)
 | `raceDate` | When the race started, ISO 8601 in UTC. |
 | `generator` | `app` (`model-duel`), `version`, `build`. |
 | `displayName` | Always `null`: LLM Bench shows runs without names. The format keeps the field. |
-| `race` | `workload`, `kind` (the metric set), `state` (`done` or `partial`), `rounds`, `roundsDone`, `warmup`, `sequencing`, `statistic` (`median` or `mean`), `machines` (how many raced; they are not named). |
+| `race` | `workload` (`text`), `kind` (the metric set, `text` or `throughput`), `state` (`done` or `partial`), `rounds`, `roundsDone`, `warmup`, `sequencing`, `statistic` (`median` or `mean`), `machines` (how many raced; they are not named). |
 | `machine` | `kind` (`local` or `cloud`), `provider` (for cloud), `server` (`unsloth`, `lmstudio`, `ollama` or `openai-compatible`; null for cloud), `gpus` (name and memory in GB), `gpuMemoryGb`, `platform` (CUDA, ROCm, MLX…), `memoryGb`, `os` (family and version only), `studio`, `llamaCpp`. |
 | `model` | `id`, `quant`, `engine`, `contextLength`, `kvCache` (type, not size), `gpuLayers` (−1 is automatic), `totalLayers`, `slots`, `speculative`, `gpuMemoryMode`. |
-| `settings` | `prompt` (the standard prompt's id, below), `promptText` (that prompt's text, or `null` where it is too long to carry), `promptTokens`, `prefill`, `thinking` (`off`, `on`, `on, high` with the reasoning effort, or `model default` on LM Studio), `maxTokens`, `concurrency`, `sampling`, and `summary` for transcription and image races. |
+| `settings` | `prompt` (the standard prompt's id, below), `promptText` (that prompt's text, or `null` where it is too long to carry), `promptTokens`, `prefill`, `thinking` (`off`, `on`, `on, high` with the reasoning effort, or `model default` on LM Studio), `maxTokens`, `concurrency`, `sampling`, and `summary`, always `null` since Model Duel 3.0. |
 | `metrics` | Per metric: `key`, `label`, `unit`, `better` (`lower`, `higher` or `null`), `n`, `median`, `mean`, `min`, `max`, `stdev`, and `values`, one per counted round (`null` where the round failed). Both the machine's server's numbers and Model Duel's own are sent, each under its own key (below). |
 | `finish` | Text runs: how the counted rounds ended, such as `{"stop": 3}`. |
 
 Never in a record: API keys and tokens, machine names, addresses and notes, answers and thinking,
-file names and paths, uploaded audio names, and the sender's own prompts. Strings that look like
+file names and paths, and the sender's own prompts. Strings that look like
 keys, addresses or paths are redacted before anything is built.
 
 ### Standard prompts
 
 Model Duel sends a run only when it answered a standard prompt, one every sender has, so runs
-compare like for like. A race with the sender's own prompt, image prompt or audio is refused before
+compare like for like. A race with the sender's own prompt is refused before
 anything is sent (`409 not_standard` from Model Duel's own API).
 
 | Workload | `settings.prompt` | `settings.promptText` |
@@ -68,11 +68,16 @@ anything is sent (`409 not_standard` from Model Duel's own API).
 | Text and throughput | `short`, `puzzle`, `code`, `fixed-length` | The preset's text, from `shared/src/presets.ts`. |
 | Text and throughput | `long-8k`, `long-32k` | `null`: the opening of Mill's *On Liberty*, about 7,600 or 30,400 tokens, then a request for a five-point summary. |
 | Text and throughput | `island-medium`, `island-large`, `island-day-night` | `null`, being over 4,000 characters: the floating-island coding task (`shared/src/islandPrompts.ts`), roughly 1,400, 4,800 or 1,800 tokens. |
-| Image | `lighthouse`, `market`, `portrait` (`IMAGE_PRESETS` in `shared/src/images.ts`), with no negative prompt | The preset's prompt. |
-| Transcription | `librispeech` (the bundled 70-second clip) or `librispeech-long` (the clip repeated; `summary` gives the length) | `null`. |
+
+The graded tests and the newer speed prompts (`speed-4k`, `speed-16k`) are not sent.
 
 A service should keep its own copy of these texts and refuse a record whose `promptText` differs,
 so no one can publish other text under a preset's name.
+
+Before 3.0 Model Duel also raced transcription and image generation, and sent those runs with
+`workload` and `kind` `transcribe` or `image`, a `summary` of their settings, and the prompts
+`librispeech`, `librispeech-long`, `lighthouse`, `market` or `portrait`. It no longer does. The
+schema keeps the values, so records already received stay valid.
 
 ### Server numbers and Model Duel's numbers
 
@@ -84,8 +89,6 @@ key next to Model Duel's measurement, which includes the network and Model Duel'
 | `ttft` | `ttftServer` | Unsloth's monitor, or LM Studio's stats |
 | `decode` | `decodeServer` | llama.cpp's timings via Unsloth or llama-server, Ollama's eval timings, Unsloth's monitor, or LM Studio's stats |
 | (none) | `prompt` | llama.cpp's prompt processing speed via Unsloth or llama-server, or Ollama's prompt eval timings |
-| `rtf` | `rtfServer` | the audio's length over Unsloth's processing time, from its monitor |
-| `processing` | `processingServer` | Unsloth's monitor, which has it only for its OpenAI-shaped route, so it is often missing |
 
 Headlines should use the server's number when every run compared has it, and Model Duel's
 measurement for all of them otherwise, never one against the other. Cloud models, vLLM and SGLang

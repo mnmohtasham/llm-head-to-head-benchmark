@@ -8,7 +8,7 @@ const [MAC, LINUX] = TEST_MACHINES;
 const MAC_ADDRESS = `127.0.0.1:${E2E_MOCK_PORTS[0]}`;
 const LINUX_ADDRESS = `127.0.0.1:${E2E_MOCK_PORTS[1]}`;
 const LINUX_CONTROL = `http://127.0.0.1:${E2E_MOCK_PORTS[1]}/__mock`;
-const CAPABILITIES = ['reachable', 'key', 'text', 'stt', 'image', 'telemetry'];
+const CAPABILITIES = ['reachable', 'key', 'text', 'telemetry'];
 
 test.describe.configure({ mode: 'serial' });
 
@@ -27,6 +27,21 @@ async function addMachine(page: Page, name: string, address: string, key?: strin
   await dialog.getByRole('button', { name: 'Add and probe' }).click();
   await expect(dialog).toBeHidden();
 }
+
+test('opens the first tab for the address of a tab that was removed', async ({ page }) => {
+  for (const hash of ['#/image', '#/transcribe', '#/image/0f0f0f0f-0000-4000-8000-000000000001']) {
+    await page.goto('about:blank');
+    await page.goto(`/${hash}`);
+    await expect(page.getByRole('heading', { level: 1, name: 'Machines' })).toBeVisible();
+  }
+  await expect(page.getByRole('navigation', { name: 'Pages' }).getByRole('link')).toHaveText([
+    'Machines',
+    'Models',
+    'Text',
+    'Suites',
+    'Results',
+  ]);
+});
 
 test('adds two fake machines and probes them: every chip is green', async ({ page }) => {
   await page.goto('/');
@@ -48,7 +63,6 @@ test('adds two fake machines and probes them: every chip is green', async ({ pag
     await expect(machineCard).not.toContainText(machine.apiKey);
   }
   await expect(card(page, MAC.name)).toContainText('Apple M3 Ultra');
-  await expect(card(page, MAC.name)).toContainText('whisper.cpp is not installed');
   await expect(card(page, LINUX.name)).toContainText('NVIDIA GeForce RTX 5090');
   await expect(page.getByRole('region', { name: 'Activity' })).toContainText(
     `2 machines: ${MAC.name}, ${LINUX.name}.`,

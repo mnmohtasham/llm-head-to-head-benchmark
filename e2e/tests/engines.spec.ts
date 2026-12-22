@@ -22,7 +22,10 @@ const card = (page: Page, name: string) =>
 const pane = (page: Page, name: string) =>
   page.getByTestId('run-pane').and(page.locator(`[data-machine="${name}"]`));
 const choose = (page: Page, group: string, option: string) =>
-  page.getByRole('radiogroup', { name: group }).getByRole('radio', { name: option }).click();
+  page
+    .getByRole('radiogroup', { name: group })
+    .getByRole('radio', { name: option, exact: true })
+    .click();
 
 test.beforeAll(async ({ request }) => {
   await reset(request);
@@ -62,16 +65,11 @@ test('adds an Ollama machine and an OpenAI-compatible one, and probes each as it
   await expect(ollama.getByTestId('server-label')).toHaveText('Ollama');
   await expect(ollama.getByTestId('overall')).toHaveText('Ready');
   await expect(ollama).toContainText('qwen3:8b Q4_K_M loaded · 2 downloaded');
-  await expect(ollama.getByTestId('cap-stt')).toHaveAttribute('data-status', 'missing');
 
   await add(page, 'OpenAI-compatible server', COMPAT_NAME, E2E_COMPAT_PORT, '8080');
   const compat = card(page, COMPAT_NAME);
   await expect(compat.getByTestId('server-label')).toHaveText('OpenAI-compatible server');
   await expect(compat).toContainText('qwen3-8b-q4_k_m.gguf on llama.cpp');
-
-  // The tabs that need Unsloth leave them out.
-  await page.goto('/#/image');
-  await expect(page.getByRole('checkbox', { name: new RegExp(OLLAMA_NAME) })).toHaveCount(0);
 });
 
 test('shows both on the Models tab, and loads a model through Ollama', async ({ page }) => {
