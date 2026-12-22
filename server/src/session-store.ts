@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   migrateSession,
+  REMOVED_WORKLOADS,
   SESSION_SCHEMA_VERSION,
   summarizeSession,
   type SessionSummary,
@@ -52,10 +53,11 @@ export class SessionStore {
 
   async init(): Promise<void> {
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
+    let removed = 0;
     for (const name of await readdir(this.dir)) {
       const id = name.endsWith('.json') ? name.slice(0, -5) : '';
       if (!ID_PATTERN.test(id)) continue;
-      const session = await this.read(id);
+      const session = await this.read(id, () => (removed += 1));
       if (!session) continue;
       // One damaged file must not keep the app from starting: it is left out, and logged.
       try {
@@ -64,6 +66,12 @@ export class SessionStore {
       } catch (error) {
         this.log?.warn({ sessionId: id, err: error }, 'skipped a session file that is damaged');
       }
+    }
+    if (removed > 0) {
+      this.log?.warn(
+        { races: removed },
+        'skipped saved transcription, image or video encode races, workloads that were removed; their files are kept',
+      );
     }
   }
 
@@ -85,7 +93,8 @@ export class SessionStore {
     await this.save(session);
   }
 
-  private async read(id: string): Promise<StoredSession | null> {
+  /** One session file, or null; `onRemoved` hears of a race on a workload that was removed. */
+  private async read(id: string, onRemoved?: () => void): Promise<StoredSession | null> {
     let parsed: unknown;
     try {
       parsed = JSON.parse(await readFile(this.file(id), 'utf8'));
@@ -97,9 +106,8 @@ export class SessionStore {
       this.log?.warn({ sessionId: id }, 'skipped a session file that is not a Model Duel session');
       return null;
     }
-    // Video encode races ran on a workload that was removed; Model Duel can no longer show them.
-    if ((parsed as { workload?: unknown }).workload === 'command') {
-      this.log?.warn({ sessionId: id }, 'skipped a video encode race, a workload that was removed');
+    if (REMOVED_WORKLOADS.includes((parsed as { workload?: string }).workload ?? '')) {
+      onRemoved?.();
       return null;
     }
     if (parsed.schemaVersion > SESSION_SCHEMA_VERSION) {

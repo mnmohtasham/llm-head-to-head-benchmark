@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { summarizeSuite } from '../src/scorecard';
 import { DEFAULT_SAMPLING, type RunView, type TextConfig } from '../src/chat';
 import { DEFAULT_HISTORY_FILTER, inHistoryOf } from '../src/history';
 import { DEFAULT_PLAN, type MachineProvenance } from '../src/session';
@@ -9,6 +10,7 @@ import {
   machineLoadDeviations,
   raceStandardNote,
   runStandardDeviations,
+  standardSampling,
   STANDARD_SUITES,
   STANDARD_VERSION,
 } from '../src/standard';
@@ -16,9 +18,6 @@ import { BUSY_GPU_PCT, busyFlags } from '../src/stats';
 import {
   standardSuiteOf,
   suiteRequestSchema,
-  suiteScore,
-  suiteScoreCsv,
-  summarizeSuite,
   type Suite,
   type SuiteMachineResult,
   type SuiteSettings,
@@ -35,9 +34,9 @@ const request = {
   sampling: { ...DEFAULT_SAMPLING },
 };
 
-describe('the standard load (version 2)', () => {
+describe('the standard load (since version 2)', () => {
   it('passes a model loaded as llama.cpp would by default', () => {
-    expect(STANDARD_VERSION).toBe(2);
+    expect(STANDARD_VERSION).toBe(3);
     expect(loadDeviations(makeStatus())).toEqual([]);
     // f16 is llama.cpp's own default, so naming it is not a deviation.
     expect(loadDeviations(makeStatus({ cacheTypeKv: 'f16' }))).toEqual([]);
@@ -150,7 +149,7 @@ describe('the standard load (version 2)', () => {
           { name: 'AMD', deviations: [] },
         ],
       ),
-    ).toEqual({ standard: true, text: expect.stringContaining('Standard test (v2)') });
+    ).toEqual({ standard: true, text: expect.stringContaining('Standard test (v3)') });
     // A standard race at a quantized KV cache says which, since it compares only at the same one.
     expect(
       raceStandardNote(
@@ -161,7 +160,7 @@ describe('the standard load (version 2)', () => {
         ],
       ).text,
     ).toMatch(
-      /^Standard test \(v2\).* KV cache: q4_0 on RTX, so it compares with standard runs at the same KV cache\.$/,
+      /^Standard test \(v3\).* KV cache: q4_0 on RTX, so it compares with standard runs at the same KV cache\.$/,
     );
     const note = raceStandardNote(
       ['warm prefill'],
@@ -187,11 +186,6 @@ function provenance(machineId: string, over: Partial<MachineProvenance> = {}): M
     statusBefore: makeStatus(),
     statusAfter: null,
     request: { model: 'unsloth/Qwen3.8-27B-GGUF', enable_thinking: false },
-    sttBefore: null,
-    sttAfter: null,
-    imageBefore: null,
-    imageAfter: null,
-    restore: null,
     ...over,
   };
 }
@@ -264,28 +258,6 @@ function settingsOf(over: Partial<SuiteSettings> = {}): SuiteSettings {
   return { ...rest, ...over };
 }
 
-function result(
-  machineId: string,
-  decode: number | null,
-  standardDiff: string[] | null = [],
-  source: 'server' | 'measured' = 'server',
-): SuiteMachineResult {
-  return {
-    machineId,
-    name: machineId,
-    color: '#fff',
-    state: decode === null ? 'failed' : 'done',
-    rounds: 3,
-    roundsDone: decode === null ? 0 : 3,
-    error: null,
-    headlines: {
-      decode: { key: source === 'server' ? 'decodeServer' : 'decode', value: decode, source },
-      ttft: { key: 'ttft', value: decode === null ? null : 200, source: 'measured' },
-    },
-    standardDiff,
-  };
-}
-
 function suiteOf(
   races: SuiteMachineResult[][],
   settings = settingsOf(),
@@ -314,11 +286,23 @@ function suiteOf(
   };
 }
 
-const decodeCell = (suite: Suite, machine = 0) => {
-  const score = suiteScore(suite);
-  const at = score?.metrics.findIndex((m) => m.key === 'decode') ?? -1;
-  return score?.rows[machine]?.cells[at];
-};
+describe('the standard sampling (version 3)', () => {
+  it('is greedy for a graded pack without thinking, and the default for everything else', () => {
+    expect(standardSampling('reasoning', false).temperature).toBe(0);
+    expect(standardSampling('humaneval', false).temperature).toBe(0);
+    expect(standardSampling('reasoning', true)).toEqual(DEFAULT_SAMPLING);
+    expect(standardSampling('code', false)).toEqual(DEFAULT_SAMPLING);
+    expect(standardSampling('speed-4k', false)).toEqual(DEFAULT_SAMPLING);
+  });
+
+  it('is what a race is judged by', () => {
+    const pack = { ...request, preset: 'recall' as const, maxTokens: 1024 };
+    const greedy = { ...pack, sampling: { ...DEFAULT_SAMPLING, temperature: 0 } };
+    const plan = { ...DEFAULT_PLAN };
+    expect(runStandardDeviations(greedy as TextConfig, plan, null, [])).toEqual([]);
+    expect(runStandardDeviations(pack as TextConfig, plan, null, [])).toHaveLength(1);
+  });
+});
 
 describe('the standard suites', () => {
   it('are known by their settings', () => {
@@ -327,7 +311,7 @@ describe('the standard suites', () => {
     expect(
       standardSuiteOf(settingsOf({ presets: [...(speed?.presets ?? [])].reverse() }))?.id,
     ).toBe('speed');
-    expect(standardSuiteOf(settingsOf({ presets: ['fixed-length'] }))).toBeNull();
+    expect(standardSuiteOf(settingsOf({ presets: ['short'] }))).toBeNull();
     expect(standardSuiteOf(settingsOf({ standardMaxTokens: false, maxTokens: [512] }))).toBeNull();
     expect(standardSuiteOf(settingsOf({ prefill: 'warm' }))).toBeNull();
     expect(standardSuiteOf(settingsOf({ mode: 'throughput' }))).toBeNull();
@@ -337,84 +321,6 @@ describe('the standard suites', () => {
       standardSuiteOf(settingsOf({ plan: { ...DEFAULT_PLAN, statistic: 'mean' } })),
     ).toBeNull();
     expect(summarizeSuite(suiteOf([])).standard).toBe('Speed');
-  });
-});
-
-describe('the suite score', () => {
-  it('is the geometric mean of the machine’s own numbers, in their unit', () => {
-    const suite = suiteOf([[result('a', 100)], [result('a', 25)]]);
-    expect(decodeCell(suite)?.value).toBeCloseTo(50, 6);
-    expect(decodeCell(suite)?.races).toBe(2);
-    expect(decodeCell(suite)?.basis).toBe('server');
-    const score = suiteScore(suite);
-    expect(score?.standard?.id).toBe('speed');
-    expect(score?.rows[0]?.comparable).toBe(true);
-    expect(score?.rows[0]?.why).toEqual([]);
-  });
-
-  it('does not move when another machine joins', () => {
-    const machines = [
-      { id: 'a', name: 'RTX', color: '#fff' },
-      { id: 'b', name: 'AMD', color: '#000' },
-    ];
-    const alone = suiteOf([[result('a', 100)], [result('a', 25)]]);
-    const together = suiteOf(
-      [
-        [result('a', 100), result('b', 10)],
-        [result('a', 25), result('b', 5)],
-      ],
-      settingsOf(),
-      machines,
-    );
-    expect(decodeCell(together, 0)?.value).toBeCloseTo(decodeCell(alone, 0)?.value ?? 0, 9);
-  });
-
-  it('says why a score does not compare', () => {
-    const own = suiteOf([[result('a', 100)]], settingsOf({ presets: ['short'] }));
-    expect(suiteScore(own)?.rows[0]?.why).toContain('not one of the standard suites');
-
-    const failed = suiteOf([[result('a', 100)], [result('a', null)]]);
-    expect(suiteScore(failed)?.rows[0]?.why).toContain('1 of 2 races finished');
-    expect(decodeCell(failed)?.races).toBe(1);
-
-    const loaded = suiteOf([
-      [result('a', 100, ['speculative decoding on (mtp)'])],
-      [result('a', 50, [])],
-    ]);
-    expect(suiteScore(loaded)?.rows[0]?.comparable).toBe(false);
-    expect(suiteScore(loaded)?.rows[0]?.why.join()).toContain(
-      '1 race was not a standard test (speculative decoding on (mtp))',
-    );
-
-    // Suites from before 2.6 have no verdict at all.
-    const absent = (r: SuiteMachineResult): SuiteMachineResult => {
-      const { standardDiff: _diff, ...rest } = r;
-      return rest;
-    };
-    const old = suiteOf([[absent(result('a', 100))], [absent(result('a', 50))]]);
-    expect(suiteScore(old)?.rows[0]?.why.join()).toContain('before Model Duel 2.6');
-
-    const mixed = suiteOf([[result('a', 100)], [result('a', 50, [], 'measured')]]);
-    expect(decodeCell(mixed)?.basis).toBe('mixed');
-
-    // The KV cache is the score's own setting: one for the whole suite, named on the row.
-    const q4 = { ...result('a', 100), kvCache: 'q4_0' };
-    expect(suiteScore(suiteOf([[q4], [{ ...q4 }]]))?.rows[0]).toMatchObject({
-      comparable: true,
-      kvCache: 'q4_0',
-    });
-    const changed = suiteScore(suiteOf([[q4], [{ ...result('a', 50), kvCache: 'f16' }]]));
-    expect(changed?.rows[0]?.why).toContain('the KV cache changed between races');
-  });
-
-  it('exports as CSV', () => {
-    const score = suiteScore(suiteOf([[result('a', 100)], [result('a', 25)]]));
-    if (!score) throw new Error('no score');
-    const lines = suiteScoreCsv(score).trimEnd().split('\n');
-    expect(lines[0]).toContain('Decode speed (tok/s, geometric mean)');
-    expect(lines[1]).toMatch(/^RTX,/);
-    expect(lines[1]).toContain(',50,');
-    expect(lines[1]).toContain(',default,2,Speed,2,yes,');
   });
 });
 

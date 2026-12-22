@@ -1,13 +1,13 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { browserProject } from './browser';
-import { E2E_APP_PORT, E2E_AUTH_APP_PORT } from './ports';
+import { E2E_APP_PORT, E2E_AUTH_APP_PORT, E2E_COPY } from './ports';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
 export default defineConfig({
   testDir: './tests',
-  outputDir: './test-results',
+  outputDir: E2E_COPY > 0 ? `./test-results/copy-${E2E_COPY}` : './test-results',
   fullyParallel: false,
   workers: 1,
   retries: process.env.CI ? 1 : 0,

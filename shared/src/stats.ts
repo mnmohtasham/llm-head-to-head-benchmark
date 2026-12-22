@@ -246,7 +246,12 @@ export function roundFlags(
   runs: readonly RunView[],
   names: ReadonlyMap<string, string>,
   loopLagMs: { max: number } | null,
-  options: { fixedLength?: boolean; cacheThreshold?: number } = {},
+  options: {
+    fixedLength?: boolean;
+    cacheThreshold?: number;
+    /** The problems of a pack start with the same words, so part of each prompt is cached. */
+    pack?: boolean;
+  } = {},
 ): RoundFlag[] {
   const flags: RoundFlag[] = [];
   if (loopLagMs && loopLagMs.max > LAG_LIMIT_MS) {
@@ -270,7 +275,8 @@ export function roundFlags(
       });
     }
     const cached = cachedTokensOf(run);
-    if (cached > (options.cacheThreshold ?? CACHE_HIT_TOKENS)) {
+    const shared = options.pack ? (c?.promptTokens ?? 0) / 2 : 0;
+    if (cached > Math.max(options.cacheThreshold ?? CACHE_HIT_TOKENS, shared)) {
       flags.push({
         machineId: run.machineId,
         kind: 'cache',

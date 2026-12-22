@@ -1,5 +1,6 @@
 import { DEFAULT_SAMPLING, type RunView, type Sampling, type TextConfig } from './chat';
 import type { ModelStatus } from './models';
+import { CORE_PACKS, isPack, SKILLS } from './packs';
 import { PRESETS, suggestedMaxTokens, type PresetId } from './presets';
 import { speculativeOn, type RunPlan } from './session';
 import type { SuitePresetId, SuiteThinking } from './suite';
@@ -8,7 +9,7 @@ import type { SuitePresetId, SuiteThinking } from './suite';
  * The standard conditions of a text test. Tools that measure language models disagree on what
  * their numbers mean and on the workload behind them, so two results compare only when both the
  * prompt and the conditions it ran under are the same. A standard test here is one of the standard
- * prompts under these conditions: the Max tokens that suits the prompt, the default sampling, cold
+ * prompts under these conditions: the Max tokens that suits the prompt, its standard sampling, cold
  * prefill, a warm-up and at least `STANDARD_MIN_ROUNDS` rounds. Thinking, the reasoning effort,
  * the mode and the order of the machines are settings of a test, not deviations from it.
  *
@@ -19,10 +20,16 @@ import type { SuitePresetId, SuiteThinking } from './suite';
  * quantized cache is how a large model fits a small GPU: a standard run compares with standard
  * runs at the same KV cache (`kvCacheSetting`), never with one at another.
  *
+ * Version 3 asks the graded packs without thinking at temperature 0, as lm-eval-harness, EvalPlus
+ * and most model cards do: the model gives its likeliest answer, so a pass rate measures the model
+ * and not the dice, and repeats from one day to another. With thinking on they keep the default
+ * sampling, since thinking models are known to loop at temperature 0. Every other prompt's
+ * conditions are those of version 2.
+ *
  * Conditions never change under a version: new ones get a new number, as a preset's text gets a
  * new id.
  */
-export const STANDARD_VERSION = 2;
+export const STANDARD_VERSION = 3;
 export const STANDARD_MIN_ROUNDS = 3;
 
 const SAMPLING_LABELS: Readonly<Record<keyof Sampling, string>> = {
@@ -35,6 +42,13 @@ const SAMPLING_LABELS: Readonly<Record<keyof Sampling, string>> = {
 };
 
 const count = (n: number) => n.toLocaleString('en-US');
+
+/** The sampling a prompt's standard test uses: greedy for a graded pack without thinking. */
+export function standardSampling(preset: PresetId, thinking: boolean): Sampling {
+  return isPack(preset) && !thinking
+    ? { ...DEFAULT_SAMPLING, temperature: 0 }
+    : { ...DEFAULT_SAMPLING };
+}
 
 /**
  * How a text race differs from the standard test for its prompt, each as a short phrase; empty for
@@ -52,11 +66,11 @@ export function standardDeviations(
     found.push(`Max tokens ${count(config.maxTokens)}, where the standard is ${count(standard)}`);
   }
   if (config.prefill !== 'cold') found.push('warm prefill');
+  const sampling = standardSampling(config.preset, config.thinking);
   const changed = (Object.keys(SAMPLING_LABELS) as Array<keyof Sampling>).filter(
     // The seed is sent only with cold prefill, so it cannot differ under warm.
     (key) =>
-      (key !== 'seed' || config.prefill === 'cold') &&
-      config.sampling[key] !== DEFAULT_SAMPLING[key],
+      (key !== 'seed' || config.prefill === 'cold') && config.sampling[key] !== sampling[key],
   );
   for (const key of changed) found.push(`${SAMPLING_LABELS[key]} ${config.sampling[key]}`);
   if (!plan.warmup) found.push('no warm-up');
@@ -190,7 +204,9 @@ export function raceStandardNote(
 /** The standard conditions of one prompt in words, for the form and the documents. */
 export function standardSummary(preset: PresetId, thinking: boolean): string {
   const label = PRESETS.find((p) => p.id === preset)?.label ?? preset;
-  return `${label}: Max tokens ${count(suggestedMaxTokens(preset, thinking))}, default sampling, cold prefill, a warm-up and at least ${STANDARD_MIN_ROUNDS} rounds, on a model loaded without speculative decoding and wholly in GPU memory.`;
+  const sampling =
+    standardSampling(preset, thinking).temperature === 0 ? 'temperature 0' : 'default sampling';
+  return `${label}: Max tokens ${count(suggestedMaxTokens(preset, thinking))}, ${sampling}, cold prefill, a warm-up and at least ${STANDARD_MIN_ROUNDS} rounds, on a model loaded without speculative decoding and wholly in GPU memory.`;
 }
 
 /** A named set of standard tests, which fills the Suites form. */
@@ -205,60 +221,69 @@ export interface StandardSuite {
 const OFF: SuiteThinking = { thinking: false, reasoningEffort: null };
 const ON: SuiteThinking = { thinking: true, reasoningEffort: null };
 
+const SPEED = ['fixed-length', 'speed-4k', 'speed-16k'] as const;
+const ALL_PACKS = SKILLS.map((skill) => skill.pack);
+
 /**
- * Each runs every prompt at its standard Max tokens. Speed follows the shape of llama.cpp's
- * llama-bench, a long prompt to read and a fixed number of tokens to write, with thinking off so
- * that only the machine differs.
+ * Each runs every prompt at its standard Max tokens. The scorecards hold everything a
+ * machine's and a model's score is made of (`scorecard.ts`), without thinking and with it; the deep
+ * ones test every skill, so their quality is a score of its own.
  */
 export const STANDARD_SUITES: readonly StandardSuite[] = [
   {
-    id: 'quick',
-    label: 'Quick',
+    id: 'scorecard',
+    label: 'Scorecard',
     description:
-      'A first look in a few minutes: a one-sentence answer and a fixed 512 tokens, thinking off.',
-    presets: ['short', 'fixed-length'],
+      'The whole picture in two scores: Speed from three speed tests, and Quality from 140 graded problems in reasoning, instructions, code, security review and long recall. Thinking off. Needs a context of 17,000; roughly half an hour on a machine that writes 50 tokens a second.',
+    presets: [...SPEED, ...CORE_PACKS],
     thinking: [OFF],
+  },
+  {
+    id: 'scorecard-thinking',
+    label: 'Scorecard · thinking',
+    description:
+      'The same scorecard with thinking on, which many models need to show what they can do. Needs a context of 17,000, and runs for hours, so start it in the evening.',
+    presets: [...SPEED, ...CORE_PACKS],
+    thinking: [ON],
+  },
+  {
+    id: 'deep',
+    label: 'Deep',
+    description:
+      'Every skill: the Scorecard’s five and twelve more, from maths, physics and puzzles to honesty, tool calling and languages, 380 problems in all. Its Quality compares with other Deep runs only. Thinking off. Needs a context of 17,000; roughly an hour and a half on a machine that writes 50 tokens a second.',
+    presets: [...SPEED, ...ALL_PACKS],
+    thinking: [OFF],
+  },
+  {
+    id: 'deep-thinking',
+    label: 'Deep · thinking',
+    description:
+      'Every skill with thinking on. Needs a context of 17,000, and can run through a night and more.',
+    presets: [...SPEED, ...ALL_PACKS],
+    thinking: [ON],
   },
   {
     id: 'speed',
     label: 'Speed',
     description:
-      'The machine, not the model: a fixed 512 tokens to write and an 8K prompt to read, thinking off. Needs a context of 8,192 or more.',
-    presets: ['fixed-length', 'long-8k'],
+      'The machine, not the model: how fast it writes, and how fast it reads and writes at 4K and 16K tokens. A few minutes, thinking off. Needs a context of 17,000.',
+    presets: [...SPEED],
+    thinking: [OFF],
+  },
+  {
+    id: 'humaneval',
+    label: 'HumanEval',
+    description:
+      'All 164 HumanEval problems, thinking off: pass@1, to set beside the number other tools and model cards publish.',
+    presets: ['humaneval'],
     thinking: [OFF],
   },
   {
     id: 'coding',
-    label: 'Coding',
+    label: 'Coding tasks',
     description:
       'A small function with tests and the floating island page, thinking off and on. Needs a context of 32,768 or more.',
     presets: ['code', 'island-day-night'],
     thinking: [OFF, ON],
-  },
-  {
-    id: 'correctness',
-    label: 'Code correctness',
-    description:
-      'HumanEval · quick, 41 Python problems graded by their hidden tests, thinking off and on: pass@1, the number other tools report. Takes a while.',
-    presets: ['humaneval-quick'],
-    thinking: [OFF, ON],
-  },
-  {
-    id: 'full',
-    label: 'Full',
-    description:
-      'Every standard prompt once, thinking off. Needs a context of 32,768 or more, and takes a while.',
-    presets: [
-      'short',
-      'puzzle',
-      'code',
-      'fixed-length',
-      'long-8k',
-      'long-32k',
-      'island-medium',
-      'island-large',
-      'island-day-night',
-    ],
-    thinking: [OFF],
   },
 ];

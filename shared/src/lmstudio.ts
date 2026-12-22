@@ -490,8 +490,6 @@ export function classifyLmProbe(raw: ProbeRaw): ProbeReport {
       reachable,
       key,
       text,
-      stt: key.status === 'ok' ? none('LM Studio has no speech-to-text') : notChecked,
-      image: key.status === 'ok' ? none('LM Studio has no image generation') : notChecked,
       telemetry: key.status === 'ok' ? none('LM Studio reports no hardware readings') : notChecked,
     },
     issues,
@@ -515,8 +513,6 @@ export function classifyLmProbe(raw: ProbeRaw): ProbeReport {
       availableCount: llms.length,
       slots: status.parallelSlots,
     },
-    stt: { engines: [] },
-    image: { loaded: null, model: null, engine: null, device: null },
     telemetry: {
       backend: null,
       devices: 0,

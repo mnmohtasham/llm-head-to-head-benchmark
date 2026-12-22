@@ -24,7 +24,10 @@ const pane = (page: Page, name: string) =>
   page.getByTestId('run-pane').and(page.locator(`[data-machine="${name}"]`));
 
 const choose = (page: Page, group: string, option: string) =>
-  page.getByRole('radiogroup', { name: group }).getByRole('radio', { name: option }).click();
+  page
+    .getByRole('radiogroup', { name: group })
+    .getByRole('radio', { name: option, exact: true })
+    .click();
 
 test.beforeAll(async ({ request }) => {
   // The machines spec added both machines; this one only uses them.

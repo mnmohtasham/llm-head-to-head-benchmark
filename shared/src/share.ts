@@ -3,7 +3,6 @@ import { isPack } from './packs';
 import { CLOUD_PROVIDERS } from './cloud';
 import { MACHINE_SERVERS } from './engines';
 import { metricKind, metricsFor } from './compare';
-import { IMAGE_PRESETS, imagePrompt } from './images';
 import { PRESETS } from './presets';
 import { canonicalJson, redactText } from './result';
 import { deviceRuns, type DeviceRun } from './runs';
@@ -61,6 +60,7 @@ export const shareRecordSchema = z
     displayName: maybe(DISPLAY_NAME_MAX),
     race: z
       .object({
+        /** Always text; the others are from Model Duel before 3.0, which also raced them. */
         workload: z.enum(['text', 'transcribe', 'image']),
         kind: z.enum(['text', 'throughput', 'transcribe', 'image']),
         state: z.enum(['done', 'partial']),
@@ -105,9 +105,9 @@ export const shareRecordSchema = z
       .strict(),
     settings: z
       .object({
-        /** A standard prompt's id: a text or image preset, or the bundled clip. */
+        /** A standard prompt's id: a text preset. */
         prompt: maybe(40),
-        /** The standard prompt's text; null where it is too long to carry (8K, 32K, audio). */
+        /** The standard prompt's text; null where it is too long to carry (8K, 32K). */
         promptText: maybe(4000),
         promptTokens: count,
         prefill: z.enum(['cold', 'warm']).nullable(),
@@ -125,7 +125,7 @@ export const shareRecordSchema = z
           })
           .strict()
           .nullable(),
-        /** Transcription and image settings in a few words, without file names. */
+        /** Always null: it described transcription and image races, workloads that were removed. */
         summary: maybe(300),
       })
       .strict(),
@@ -245,66 +245,34 @@ function finishCounts(values: string[]): Record<string, number> | null {
 /** Standard text prompts short enough to travel in a record; the long ones go by name alone. */
 const LONG_PRESETS: readonly string[] = ['long-8k', 'long-32k'];
 
+/** Prompts newer than LLM Bench's list, which refuses what it does not know. */
+const NOT_ON_BENCH: readonly string[] = ['speed-4k', 'speed-16k'];
+
 /**
- * The standard prompt a race used: a text preset, an image preset, or the bundled speech clip,
- * with its text where a record can hold it. Null when the race used the sender's own prompt,
- * negative prompt or audio, which make results that compare with nothing else.
+ * The standard prompt a race used, with its text where a record can hold it. Null when the race
+ * used the sender's own prompt, which makes results that compare with nothing else, or one LLM
+ * Bench does not take.
  */
 export function standardPrompt(
   view: SessionView | StoredSession,
 ): { id: string; text: string | null } | null {
-  if (view.workload === 'text') {
-    const c = view.config;
-    // A graded pack is many prompts, which LLM Bench has no place for yet.
-    if (c.preset === 'custom' || isPack(c.preset)) return null;
-    const text = LONG_PRESETS.includes(c.preset) || c.prompt.length > 4000 ? null : c.prompt;
-    return { id: c.preset, text };
-  }
-  if (view.workload === 'image') {
-    const c = view.config;
-    if (c.preset === 'custom' || c.negativePrompt.trim() !== '') return null;
-    return { id: c.preset, text: imagePrompt(c) };
-  }
-  const audio = view.config.audio;
-  if (audio.kind === 'upload') return null;
-  return { id: audio.kind === 'clip' ? 'librispeech' : 'librispeech-long', text: null };
+  const c = view.config;
+  // A graded pack is many prompts, which LLM Bench has no place for yet.
+  if (c.preset === 'custom' || isPack(c.preset) || NOT_ON_BENCH.includes(c.preset)) return null;
+  const text = LONG_PRESETS.includes(c.preset) || c.prompt.length > 4000 ? null : c.prompt;
+  return { id: c.preset, text };
 }
 
 /** Why a race cannot go to LLM Bench, or null when it can: only standard prompts compare. */
 export function notStandardReason(view: SessionView | StoredSession): string | null {
   if (standardPrompt(view)) return null;
-  if (view.workload === 'text' && isPack(view.config.preset)) {
-    return 'LLM Bench does not take graded HumanEval races yet. Their result file and CSV hold every grade.';
+  if (isPack(view.config.preset)) {
+    return 'LLM Bench does not take graded tests yet. Their result file and CSV hold every grade.';
   }
-  const own =
-    view.workload === 'text'
-      ? 'your own prompt'
-      : view.workload === 'image'
-        ? 'your own image prompt or negative prompt'
-        : 'your own audio';
-  return `This race used ${own}. LLM Bench takes runs with a standard prompt only, so every result there compares like for like. Race again with one of the presets to send it.`;
-}
-
-/** The settings of non-text races in a few words, leaving out file names. */
-function summaryOf(view: SessionView): string | null {
-  if (view.workload === 'transcribe') {
-    const c = view.config;
-    const audio =
-      c.audio.kind === 'clip'
-        ? 'LibriSpeech clip'
-        : c.audio.kind === 'long'
-          ? `LibriSpeech clip repeated, ${c.audio.minutes}+ min`
-          : c.audio.reference
-            ? 'uploaded audio, with a reference'
-            : 'uploaded audio';
-    return `${audio}, ${c.language}, requested ${c.engine} on ${c.device}`;
+  if (NOT_ON_BENCH.includes(view.config.preset)) {
+    return 'LLM Bench does not know the 4K and 16K speed prompts yet. Speed · short can be sent.';
   }
-  if (view.workload === 'image') {
-    const c = view.config;
-    const preset = IMAGE_PRESETS.find((option) => option.id === c.preset)?.label ?? 'Custom prompt';
-    return `${preset}, ${c.width}×${c.height}, ${c.steps} steps, guidance ${c.guidance}, seed ${c.seed}, memory ${c.memoryMode}`;
-  }
-  return null;
+  return 'This race used your own prompt. LLM Bench takes runs with a standard prompt only, so every result there compares like for like. Race again with one of the presets to send it.';
 }
 
 /** The part of a submission id and a signature that identifies the sender: the public key. */
@@ -337,7 +305,6 @@ export function buildShareRecord(
   const kind = metricKind(view);
   const stats = sessionStats(view);
   const runs = runsOf(view, machineId);
-  const textConfig = view.workload === 'text' ? view.config : null;
 
   // The grades and code scores are left out: LLM Bench has no place for them yet.
   const metrics = metricsFor(kind)
@@ -424,18 +391,15 @@ export function buildShareRecord(
       thinking: clean(row.thinking, 40),
       maxTokens: row.maxTokens,
       concurrency: row.concurrency,
-      sampling: textConfig ? { ...textConfig.sampling } : null,
-      summary: summaryOf(view),
+      sampling: { ...view.config.sampling },
+      summary: null,
     },
     metrics,
-    finish:
-      view.workload === 'text'
-        ? finishCounts(
-            runs
-              .filter((run) => run.state === 'done')
-              .map((run) => run.client?.finishReason ?? 'unknown'),
-          )
-        : null,
+    finish: finishCounts(
+      runs
+        .filter((run) => run.state === 'done')
+        .map((run) => run.client?.finishReason ?? 'unknown'),
+    ),
   };
   // The schema is the last word on what may leave: anything it does not allow stops here.
   return shareRecordSchema.parse(record);

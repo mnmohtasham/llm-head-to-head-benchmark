@@ -49,8 +49,8 @@ const row = (comparison: ReturnType<typeof compareRuns>, key: string) => {
 
 describe('which runs can be compared', () => {
   it('takes 2 to 6 runs of one workload, and says why not otherwise', () => {
-    const run = (i: number, kind: 'text' | 'image' = 'text') =>
-      makeDeviceRun({ sessionId: `s${i}`, kind, workload: kind });
+    const run = (i: number, kind: 'text' | 'throughput' = 'text') =>
+      makeDeviceRun({ sessionId: `s${i}`, kind });
     expect(cannotCompare([])).toBe('Tick 2 to 6 runs to compare them.');
     expect(cannotCompare([run(1)])).toBe('Tick at least one more run to compare.');
     expect(cannotCompare([run(1), run(2)])).toBeNull();
@@ -58,8 +58,8 @@ describe('which runs can be compared', () => {
     expect(cannotCompare([1, 2, 3, 4, 5, 6, 7].map((i) => run(i)))).toBe(
       'Compare at most 6 runs at once; 7 are ticked.',
     );
-    expect(cannotCompare([run(1), run(2), run(3, 'image')])).toBe(
-      'These runs are of different workloads (2 Text and 1 Image), which measure different things. Tick runs of one workload.',
+    expect(cannotCompare([run(1), run(2), run(3, 'throughput')])).toBe(
+      'These runs are of different workloads (2 Text and 1 Throughput), which measure different things. Tick runs of one workload.',
     );
   });
 });
@@ -174,11 +174,6 @@ describe('a comparison', () => {
       statusBefore: makeStatus(),
       statusAfter: null,
       request: { model: 'm', enable_thinking: false },
-      sttBefore: null,
-      sttAfter: null,
-      imageBefore: null,
-      imageAfter: null,
-      restore: null,
     }));
     const comparison = compareRuns(deviceRuns(session));
     expect(comparison.requestDiffers).toEqual([]);
@@ -186,28 +181,6 @@ describe('a comparison', () => {
       '3.00× slower',
     );
     expect(row(comparison, 'gpu')).toMatchObject({ differs: true });
-
-    const images = [1, 2].map((i) =>
-      makeDeviceRun({
-        sessionId: `s${i}`,
-        kind: 'image',
-        workload: 'image',
-        chatModel: false,
-        prompt: null,
-        promptText: null,
-        thinking: null,
-        maxTokens: null,
-        prefill: null,
-        settings: 'Custom, 512×512, 4 steps, guidance 3.5, seed 7',
-        metrics: { stepsPerSec: i, imageTime: 10_000 / i },
-        means: { stepsPerSec: i, imageTime: 10_000 / i },
-      }),
-    );
-    const image = compareRuns(images);
-    expect(image.metrics.map((r) => r.key)).toEqual(['imageTime', 'stepsPerSec']);
-    expect(image.metrics[1]?.cells[1]?.versus).toBe('2.00× faster');
-    expect(image.setup.some((r) => r.id === 'kvCache')).toBe(false);
-    expect(image.setup.find((r) => r.id === 'settings')?.differs).toBe(false);
   });
 });
 

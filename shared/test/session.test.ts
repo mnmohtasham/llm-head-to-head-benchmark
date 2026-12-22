@@ -104,7 +104,6 @@ describe('stored sessions', () => {
     });
     expect(migrated.rounds[0]?.nonce).toBeNull();
     expect(migrated.workload).toBe('text');
-    expect(migrated.rounds[0]?.runs[0]?.transcription).toBeNull();
     expect(migrated.plan).toEqual({
       rounds: 1,
       warmup: false,

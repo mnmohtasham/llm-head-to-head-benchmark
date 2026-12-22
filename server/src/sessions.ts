@@ -3,6 +3,7 @@ import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks';
 import {
   abbaOrder,
   checkCode,
+  isFixedLength,
   isPack,
   BUSY_MIN_SETTLE_MS,
   busyFlags,
@@ -26,11 +27,6 @@ import {
   summarizeSession,
   tokenTimeline,
   withNonce,
-  wordErrorRateWithin,
-  audioLabel,
-  imagePrompt,
-  imageRequestBody,
-  stepMetrics,
   CLOUD_INFO,
   cloudRequest,
   compatChatBody,
@@ -41,19 +37,14 @@ import {
   ollamaErrorMessage,
   SERVER_LABEL,
   serverName,
-  textOnlyServer,
+  otherServer,
   type LmStats,
   type OllamaStats,
   type CloudProvider,
   observeQueue,
   summarizeThroughput,
-  type ImageConfig,
   type RequestResult,
-  type ModelStatus,
-  type RestoreOutcome,
   type RunPhases,
-  type TranscribeConfig,
-  type WorkloadConfig,
   type ClientMetrics,
   type LiveMetrics,
   type MachineProvenance,
@@ -82,29 +73,11 @@ import { streamChatCompletion, type StreamOutcome } from './chat-stream';
 import { readModelStatus } from './models';
 import { cancelOnMachine, readMonitorRow } from './monitor';
 import { measureRtt } from './rtt';
-import { resolveAudio, warmupAudio, type Audio, type AudioStore } from './audio';
-import {
-  cancelImage,
-  ensureImageModel,
-  fetchGalleryImage,
-  generateImage,
-  readImageStatus,
-} from './imagegen';
 import { cloudFailure, streamCloud } from './cloud';
 import { streamLmChat } from './lmstudio';
 import { streamCompatChat, streamOllamaChat } from './engines';
-import type { ImageStore } from './imagestore';
 import type { ResultStore } from './results';
 import { watchQueue } from './queue';
-import {
-  clearMonitor,
-  ensureSttModel,
-  readSttStatus,
-  readTranscriptionMonitor,
-  servedEngine,
-  transcribe,
-  type TranscribeRequest,
-} from './stt';
 import type { SessionStore } from './session-store';
 import type { MachineStore, StoredMachine } from './store';
 import type { TelemetryHub } from './telemetry';
@@ -119,12 +92,8 @@ export interface RunTimings {
   flushEveryMs: number;
   /** Telemetry recorded before the first and after the last run, as a baseline. */
   telemetryBaselineMs: number;
-  /** How often an image's progress is read: its step times are good to about this much. */
-  imagePollMs: number;
   /** How often the admission queue is read during a throughput batch. */
   queuePollMs: number;
-  /** How long an image or speech model may take to load before the load is stopped. */
-  modelLoadTimeoutMs: number;
 }
 
 export const DEFAULT_RUN_TIMINGS: RunTimings = {
@@ -132,9 +101,7 @@ export const DEFAULT_RUN_TIMINGS: RunTimings = {
   totalTimeoutMs: 30 * 60_000,
   flushEveryMs: 50,
   telemetryBaselineMs: 5000,
-  imagePollMs: 100,
   queuePollMs: 250,
-  modelLoadTimeoutMs: 20 * 60_000,
 };
 
 /** Finished sessions kept in memory, so the page does not wait for the disk right after a race. */
@@ -208,15 +175,8 @@ interface ActiveSession {
   stopReason: string | null;
   /** When each run's request went out, epoch ms, for lining up telemetry afterwards. */
   starts: Map<string, number>;
-  /** Each finished run's phases on the same clock, for telemetry; text or transcription alike. */
+  /** Each finished run's phases on the same clock, for telemetry. */
   phases: Map<string, { phases: RunPhases; outputTokens: number | null }>;
-  /** The audio of a transcription session, resolved once before the first round. */
-  audio: Audio | null;
-  /** Machines where this session asked for an image load, which pushed the chat model out. */
-  imageLoads: boolean[];
-  /** Resolves when the rounds are over, before any chat model is loaded again. */
-  roundsOver: Promise<void>;
-  endRounds: () => void;
   /** Characters of raw events kept so far, against RAW_EVENT_BUDGET. */
   rawSize: number;
   /** Runs whose telemetry is attached with the whole window around them. */
@@ -261,29 +221,7 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-/** What a run records about its request; transcription runs describe their audio instead. */
-interface RunLabel {
-  prompt: string;
-  maxTokens: number;
-  thinking: boolean;
-  reasoningEffort: TextConfig['reasoningEffort'];
-}
-
-const textLabel = (config: TextConfig): RunLabel => config;
-const audioRunLabel = (config: TranscribeConfig): RunLabel => ({
-  prompt: audioLabel(config),
-  maxTokens: 0,
-  thinking: false,
-  reasoningEffort: null,
-});
-const imageRunLabel = (config: ImageConfig): RunLabel => ({
-  prompt: imagePrompt(config),
-  maxTokens: 0,
-  thinking: false,
-  reasoningEffort: null,
-});
-
-function newRun(machine: StoredMachine, config: RunLabel): StoredRun {
+function newRun(machine: StoredMachine, config: TextConfig): StoredRun {
   return {
     id: randomUUID(),
     machineId: machine.id,
@@ -312,8 +250,6 @@ function newRun(machine: StoredMachine, config: RunLabel): StoredRun {
     telemetry: null,
     timeline: null,
     requestedAtMs: null,
-    transcription: null,
-    image: null,
     throughput: null,
     raw: null,
   };
@@ -332,13 +268,6 @@ export class SessionManager {
   private readonly active = new Map<string, ActiveSession>();
   /** Races that just finished, as their public views: raw events stay on disk. */
   private readonly recent = new Map<string, SessionView>();
-  /** Set when the app stops, so nothing slow starts after the races are cancelled. */
-  private closing = false;
-  /** Settles when the app stops, so a wait of minutes, such as a model reload, is given up. */
-  private stopWaiting: () => void = () => undefined;
-  private readonly stopped = new Promise<void>((resolve) => {
-    this.stopWaiting = resolve;
-  });
   /** Changes to finished races (votes, the statistic), one at a time per race. */
   private readonly edits = new Map<string, Promise<unknown>>();
 
@@ -351,12 +280,8 @@ export class SessionManager {
       /** True while a model load runs on the machine, which would skew a race. */
       isLoading: (machineId: string) => boolean;
       telemetry: TelemetryHub;
-      audio: AudioStore;
-      images: ImageStore;
       /** Writes the public result file of each finished race. */
       results: ResultStore;
-      /** Loads a machine's chat model again with the settings it had; for image races. */
-      restoreText: (machine: StoredMachine, status: ModelStatus) => Promise<RestoreOutcome>;
       /** Runs a graded pack's answers against their problems' tests. */
       grader: CodeGrader;
     },
@@ -436,14 +361,9 @@ export class SessionManager {
 
   start(machines: StoredMachine[], request: SessionRequest): SessionView {
     const id = randomUUID();
-    const workload: WorkloadConfig =
-      request.workload === 'text'
-        ? { workload: 'text', config: { ...request.config } }
-        : request.workload === 'transcribe'
-          ? { workload: 'transcribe', config: structuredClone(request.config) }
-          : { workload: 'image', config: structuredClone(request.config) };
     const session: StoredSession = {
-      ...workload,
+      workload: 'text',
+      config: { ...request.config },
       schemaVersion: SESSION_SCHEMA_VERSION,
       id,
       createdAt: new Date().toISOString(),
@@ -451,10 +371,9 @@ export class SessionManager {
       state: 'running',
       error: null,
       // A graded pack asks one problem a round, so it has a round for every problem.
-      plan:
-        request.workload === 'text' && isPack(request.config.preset)
-          ? { ...request.plan, rounds: packRounds(request.config.preset) }
-          : { ...request.plan },
+      plan: isPack(request.config.preset)
+        ? { ...request.plan, rounds: packRounds(request.config.preset) }
+        : { ...request.plan },
       machines: machines.map((m) => ({
         id: m.id,
         name: m.name,
@@ -483,16 +402,9 @@ export class SessionManager {
       stopReason: null,
       starts: new Map(),
       phases: new Map(),
-      audio: null,
-      imageLoads: machines.map(() => false),
-      roundsOver: Promise.resolve(),
-      endRounds: () => undefined,
       rawSize: 0,
       telemetryDone: new Set(),
     };
-    entry.roundsOver = new Promise((resolve) => {
-      entry.endRounds = resolve;
-    });
     this.active.set(id, entry);
     entry.done = this.execute(entry).catch(async (error: unknown) => {
       this.deps.log.error({ err: error, sessionId: id }, 'race stopped by an error');
@@ -518,26 +430,23 @@ export class SessionManager {
     const session = entry.session;
     // A throughput batch gave each request its own id: the round's id and its number.
     const batch =
-      session.workload === 'text' && session.config.mode === 'throughput' && !entry.current?.warmup
+      session.config.mode === 'throughput' && !entry.current?.warmup
         ? session.config.concurrency
         : 0;
     const cancelId = (run: LiveRun) => entry.current?.cancelId ?? run.view.id;
     await Promise.allSettled(
       inFlight.flatMap((run) =>
-        session.workload === 'image'
-          ? [cancelImage(run.machine)]
-          : run.machine.cloud || textOnlyServer(run.machine.server)
-            ? // Closing the connection is how a request to anything but Unsloth is cancelled.
-              []
-            : batch > 0
-              ? Array.from({ length: batch }, (_unused, k) =>
-                  cancelOnMachine(run.machine, `${cancelId(run)}-${k + 1}`),
-                )
-              : [cancelOnMachine(run.machine, cancelId(run))],
+        run.machine.cloud || otherServer(run.machine.server)
+          ? // Closing the connection is how a request to anything but Unsloth is cancelled.
+            []
+          : batch > 0
+            ? Array.from({ length: batch }, (_unused, k) =>
+                cancelOnMachine(run.machine, `${cancelId(run)}-${k + 1}`),
+              )
+            : [cancelOnMachine(run.machine, cancelId(run))],
       ),
     );
-    // An image race still loads the chat models again after this, so do not wait for that.
-    await entry.roundsOver;
+    await entry.done;
     return this.get(id);
   }
 
@@ -632,7 +541,6 @@ export class SessionManager {
     this.recent.delete(id);
     const stored = await this.getStored(id);
     const removed = await this.deps.sessions.remove(id);
-    if (removed) await this.deps.images.removeSession(id);
     if (removed && stored) await this.deps.results.remove(stored);
     return removed ? 'deleted' : 'missing';
   }
@@ -647,8 +555,6 @@ export class SessionManager {
   }
 
   async close(): Promise<void> {
-    this.closing = true;
-    this.stopWaiting();
     const entries = [...this.active.values()];
     for (const entry of entries) entry.controller.abort();
     await Promise.allSettled(entries.map((entry) => entry.done));
@@ -674,11 +580,6 @@ export class SessionManager {
       statusBefore: null,
       statusAfter: null,
       request: null,
-      sttBefore: null,
-      sttAfter: null,
-      imageBefore: null,
-      imageAfter: null,
-      restore: null,
       cloud: machine.cloud,
       ...(machine.server !== 'unsloth' && !machine.cloud ? { server: machine.server } : {}),
     };
@@ -788,49 +689,6 @@ export class SessionManager {
     const machine = entry.machines[index];
     const provenance = entry.session.provenance[index];
     if (!machine || !provenance) return;
-    const { session } = entry;
-    if (textOnlyServer(machine.server) && !machine.cloud && session.workload !== 'text') {
-      entry.unready[index] =
-        `${machine.name} runs ${SERVER_LABEL[machine.server]}, which races text only.`;
-      return;
-    }
-    if (session.workload === 'transcribe') {
-      const stt = await readSttStatus(machine);
-      provenance.sttBefore = stt.status;
-      if (!stt.status) {
-        entry.unready[index] = stt.error ?? `${machine.name} did not answer its STT status.`;
-        return;
-      }
-      if (!stt.status.available) {
-        entry.unready[index] = `Speech-to-text is not available on ${machine.name}.`;
-        return;
-      }
-      const engine = servedEngine(stt.status, session.config.engine);
-      if (!stt.status.engines[engine].available) {
-        entry.unready[index] = `The ${engine} engine is not available on ${machine.name}.`;
-        return;
-      }
-      entry.models[index] = session.config.model;
-      return;
-    }
-    if (session.workload === 'image') {
-      if (this.deps.isLoading(machine.id)) {
-        entry.unready[index] =
-          `A model is loading on ${machine.name}. Wait for it to finish, then start again.`;
-        return;
-      }
-      // The chat model is read first, so it can be loaded again after the race.
-      const [chat, image] = await Promise.all([readModelStatus(machine), readImageStatus(machine)]);
-      provenance.statusBefore = chat.status;
-      provenance.imageBefore = image.status;
-      if (!image.status) {
-        entry.unready[index] =
-          `${machine.name} cannot generate images: ${image.error ?? 'no answer'}.`;
-        return;
-      }
-      entry.models[index] = session.config.model;
-      return;
-    }
     if (machine.cloud) {
       // A cloud model has no status to read: the chosen model is what runs.
       const model = machine.cloud.model;
@@ -874,15 +732,10 @@ export class SessionManager {
     const baselineMs = this.deps.timings.telemetryBaselineMs;
     try {
       await Promise.all(entry.machines.map((_machine, i) => this.prepare(entry, i)));
-      if (session.workload === 'transcribe') {
-        const audio = await resolveAudio(session.config.audio, this.deps.audio);
-        if (typeof audio === 'string') entry.stopReason = audio;
-        else entry.audio = audio;
-      }
       const anyReady = entry.models.some((model) => model !== null) && entry.stopReason === null;
       if (session.telemetry.enabled && anyReady && !signal.aborted) {
         releaseTelemetry = this.deps.telemetry.acquire(
-          entry.machines.filter((m) => !m.cloud && !textOnlyServer(m.server)).map((m) => m.id),
+          entry.machines.filter((m) => !m.cloud && !otherServer(m.server)).map((m) => m.id),
         );
         this.setProgress(entry, 'baseline', null);
         await pause(baselineMs, signal);
@@ -911,12 +764,7 @@ export class SessionManager {
         }
         this.attachTelemetry(entry);
       }
-      entry.endRounds();
-      if (session.workload === 'image' && session.config.restoreText) {
-        await this.restoreChatModels(entry);
-      }
     } finally {
-      entry.endRounds();
       releaseTelemetry?.();
       clearInterval(timer);
       entry.lag.disable();
@@ -940,18 +788,19 @@ export class SessionManager {
 
   /**
    * What the answers of a finished round are worth: the code check's score of any answer with code,
-   * and for a graded pack, each answer run against its problem's hidden tests. Between rounds, so
-   * nothing it does falls inside a measurement; the sandbox is a process of its own.
+   * and the grade of an answer to a graded prompt. Between rounds, so nothing it does falls inside
+   * a measurement; the sandbox that runs code is a process of its own.
    */
   private async judgeRound(entry: ActiveSession, view: StoredRound, index: number) {
     const { session } = entry;
-    if (session.workload !== 'text' || session.config.mode === 'throughput') return;
-    const pack = isPack(session.config.preset) ? session.config.preset : null;
+    if (session.config.mode === 'throughput') return;
+    const { preset } = session.config;
     for (const run of view.runs) {
       if (run.state !== 'done') continue;
+      const cutOff = run.client?.finishReason === 'length';
       const report = checkCode(run.answer, {
         prompt: session.config.prompt,
-        cutOff: run.client?.finishReason === 'length',
+        cutOff,
       });
       if (report.score !== null && report.scores) {
         run.codeCheck = {
@@ -962,12 +811,11 @@ export class SessionManager {
           briefTotal: report.brief ? report.brief.length : null,
         };
       }
-      if (pack) {
-        try {
-          run.grade = await gradeAnswer(this.deps.grader, pack, index, run.answer);
-        } catch (error) {
-          this.deps.log.warn({ err: error, sessionId: session.id }, 'could not grade an answer');
-        }
+      try {
+        const grade = await gradeAnswer(this.deps.grader, preset, index, run.answer, cutOff);
+        if (grade) run.grade = grade;
+      } catch (error) {
+        this.deps.log.warn({ err: error, sessionId: session.id }, 'could not grade an answer');
       }
     }
   }
@@ -1001,7 +849,6 @@ export class SessionManager {
 
   /**
    * Lines each run up with the samples taken around it. Called after every round, so a long race
-   * Lines each run up with the samples taken around it. Called after every round, so a long race
    * keeps its early rounds' readings (the buffer holds three hours) and a crash keeps the rounds
    * already saved; a run whose window after it has not passed yet is done again later.
    */
@@ -1030,71 +877,8 @@ export class SessionManager {
     }
   }
 
-  /**
-   * Loads each machine's chat model again, where this race's image load pushed it out, with the
-   * settings it had. Runs even after a cancel, since the machine is left without its chat model.
-   */
-  private async restoreChatModels(entry: ActiveSession): Promise<void> {
-    const targets = entry.machines
-      .map((machine, i) => ({ machine, provenance: entry.session.provenance[i] }))
-      .filter(
-        (t, i): t is { machine: StoredMachine; provenance: MachineProvenance } =>
-          entry.imageLoads[i] === true && !!t.provenance?.statusBefore?.activeModel,
-      );
-    if (targets.length === 0) return;
-    // Shutting down: a reload takes minutes, longer than a stop waits, so say it was skipped.
-    if (this.closing) {
-      for (const { provenance } of targets) {
-        provenance.restore = {
-          model: provenance.statusBefore?.activeModel ?? 'the chat model',
-          quant: provenance.statusBefore?.quant ?? null,
-          state: 'skipped',
-          error: 'Model Duel was stopping, so the chat model was not loaded again.',
-          durationMs: null,
-        };
-      }
-      return;
-    }
-    this.setProgress(entry, 'restoring', null);
-    await Promise.all(
-      targets.map(async ({ machine, provenance }) => {
-        try {
-          // The reload goes on at the machine; only the wait for it ends when the app stops, or
-          // stopping would hang for as long as the model takes to load.
-          const outcome = await Promise.race([
-            this.deps.restoreText(machine, provenance.statusBefore as ModelStatus),
-            this.stopped.then(() => null),
-          ]);
-          provenance.restore = outcome ?? {
-            model: provenance.statusBefore?.activeModel ?? 'the chat model',
-            quant: provenance.statusBefore?.quant ?? null,
-            state: 'skipped',
-            error: 'Model Duel stopped while the chat model was loading again.',
-            durationMs: null,
-          };
-        } catch (error) {
-          provenance.restore = {
-            model: provenance.statusBefore?.activeModel ?? 'the chat model',
-            quant: provenance.statusBefore?.quant ?? null,
-            state: 'failed',
-            error: (error as Error).message,
-            durationMs: null,
-          };
-        }
-      }),
-    );
-  }
-
   private async runRound(entry: ActiveSession, index: number, warmup: boolean): Promise<void> {
     const { session, controller } = entry;
-    if (session.workload === 'transcribe') {
-      await this.runTranscribeRound(entry, session.config, index, warmup);
-      return;
-    }
-    if (session.workload === 'image') {
-      await this.runImageRound(entry, session.config, index, warmup);
-      return;
-    }
     const signal = controller.signal;
     // A graded pack's round asks its own problem.
     const config = warmup ? WARMUP : roundConfig(session.config, index);
@@ -1105,8 +889,9 @@ export class SessionManager {
       finishedAt: null,
       sendSkewMs: null,
       order: [],
-      nonce: cold ? newNonce() : null,
-      runs: entry.machines.map((machine) => newRun(machine, textLabel(config))),
+      // Each problem of a pack is new to the cache, and is asked word for word as it is published.
+      nonce: cold && !isPack(config.preset) ? newNonce() : null,
+      runs: entry.machines.map((machine) => newRun(machine, config)),
       loopLagMs: null,
       flags: [],
     };
@@ -1237,7 +1022,8 @@ export class SessionManager {
     if (!warmup) {
       const names = new Map(session.machines.map((m) => [m.id, m.name]));
       view.flags = roundFlags(view.runs, names, view.loopLagMs, {
-        fixedLength: session.workload === 'text' && session.config.preset === 'fixed-length',
+        fixedLength: isFixedLength(session.config.preset),
+        pack: isPack(session.config.preset),
       });
       view.flags.push(...this.busyFlagsOf(entry, view, index));
       if (!signal.aborted) await this.judgeRound(entry, view, index);
@@ -1257,486 +1043,6 @@ export class SessionManager {
     await this.deps.sessions.save(session);
   }
 
-  /**
-   * An image round: every machine gets the image model loaded if it is not (which pushes its chat
-   * model out), a round-trip check, then the same prompt and seed together or in turns. The
-   * warm-up makes a two-step image at the same size, which also triggers any compilation.
-   */
-  private async runImageRound(
-    entry: ActiveSession,
-    config: ImageConfig,
-    index: number,
-    warmup: boolean,
-  ): Promise<void> {
-    const { session, controller } = entry;
-    const signal = controller.signal;
-    const view: StoredRound = {
-      index,
-      startedAt: null,
-      finishedAt: null,
-      sendSkewMs: null,
-      order: [],
-      nonce: null,
-      runs: entry.machines.map((machine) => newRun(machine, imageRunLabel(config))),
-      loopLagMs: null,
-      flags: [],
-    };
-    const round: LiveRound = {
-      view,
-      warmup,
-      lag: monitorEventLoopDelay({ resolution: 10 }),
-      cancelId: randomUUID(),
-      controller: new AbortController(),
-      truncatedBy: null,
-      runs: entry.machines.map((machine, i) => ({
-        view: view.runs[i] as StoredRun,
-        machine,
-        provenance: session.provenance[i] as MachineProvenance,
-        unsentReasoning: '',
-        unsentAnswer: '',
-        requestAt: null,
-        firstTokenAt: null,
-        lastTokenAt: null,
-      })),
-    };
-    for (const [i, run] of round.runs.entries()) run.view.modelBefore = entry.models[i] ?? null;
-    if (warmup) session.warmup = view;
-    else session.rounds.push(view);
-    entry.current = round;
-    this.broadcast(entry, { type: 'round', warmup, round: structuredClone(publicRound(view)) });
-
-    for (const [i, run] of round.runs.entries()) {
-      const why = entry.unready[i];
-      if (why) this.finishRun(entry, round, run, 'failed', why);
-    }
-    // Machines that failed before the round, or whose model would not load, sit it out.
-    const ready = round.runs.filter(
-      (run, i) => entry.models[i] !== null && run.view.finishedAt === null,
-    );
-
-    this.setProgress(entry, 'loading', warmup ? null : index);
-    const loads = new Map<string, number | null>();
-    await Promise.all(
-      ready.map(async (run) => {
-        const i = entry.machines.indexOf(run.machine);
-        const loaded = await ensureImageModel(run.machine, config, {
-          signal,
-          timeoutMs: this.deps.timings.modelLoadTimeoutMs,
-          onLoad: () => {
-            entry.imageLoads[i] = true;
-          },
-          onProgress: (phase, fraction) => {
-            run.view.live = { ...run.view.live, load: { phase, fraction } };
-          },
-        });
-        run.view.live = { ...run.view.live, load: null };
-        if (loaded.error && signal.aborted) {
-          // The race was cancelled during the load: the run was cancelled, not failed.
-          this.finishRun(entry, round, run, 'cancelled', null);
-        } else if (loaded.error) {
-          this.finishRun(entry, round, run, 'failed', loaded.error);
-          // A model that did not load is not tried again in the next rounds.
-          if (!signal.aborted) entry.unready[i] = `The image model did not load: ${loaded.error}`;
-        } else loads.set(run.view.id, loaded.loadMs);
-      }),
-    );
-    const sending = ready.filter((run) => run.view.finishedAt === null);
-    if (!warmup && sending.length > 0) {
-      this.setProgress(entry, 'rtt', index);
-      const rtts = await Promise.all(
-        sending.map((run) => measureRtt(run.machine.baseUrl, { signal })),
-      );
-      sending.forEach((run, i) => {
-        run.view.rtt = rtts[i] ?? null;
-      });
-    }
-    if (!signal.aborted && sending.length > 0) {
-      this.setProgress(entry, warmup ? 'warmup' : 'running', warmup ? null : index);
-      round.lag.enable();
-      view.startedAt = new Date().toISOString();
-      const body = imageRequestBody(
-        warmup ? { ...config, steps: Math.min(config.steps, 2) } : config,
-      );
-      const send = (run: LiveRun) =>
-        this.sendImage(entry, round, run, body, loads.get(run.view.id) ?? null);
-      if (session.plan.sequencing === 'concurrent') {
-        const pending = sending.map((run) => send(run));
-        view.order = sending.map((run) => run.machine.id);
-        const first = Math.min(...sending.map((run) => run.requestAt ?? 0));
-        const last = Math.max(...sending.map((run) => run.requestAt ?? 0));
-        view.sendSkewMs = round3(last - first);
-        for (const run of sending) run.view.sendOffsetMs = round3((run.requestAt ?? 0) - first);
-        await Promise.all(pending);
-      } else {
-        const order = abbaOrder(sending, warmup ? 0 : index);
-        view.order = order.map((run) => run.machine.id);
-        for (const run of order) run.view.state = 'queued';
-        for (const run of order) {
-          if (signal.aborted) break;
-          await send(run);
-        }
-      }
-      round.lag.disable();
-      view.loopLagMs = lagOf(round.lag);
-    }
-    for (const run of round.runs) {
-      if (signal.aborted) this.finishRun(entry, round, run, 'cancelled', null);
-    }
-    view.finishedAt = new Date().toISOString();
-    if (!warmup) {
-      const names = new Map(session.machines.map((m) => [m.id, m.name]));
-      view.flags = roundFlags(view.runs, names, view.loopLagMs);
-      const splits = view.runs.filter((run) => run.image && run.image.totalSteps > run.image.steps);
-      for (const run of splits) {
-        view.flags.push({
-          kind: 'split',
-          machineId: run.machineId,
-          text: `${run.machineName} ran short of memory and made the image in parts, so its steps took longer.`,
-        });
-      }
-    }
-    this.flush(entry);
-    this.broadcast(entry, { type: 'round', warmup, round: structuredClone(publicRound(view)) });
-    entry.current = null;
-    this.attachTelemetry(entry);
-    await this.deps.sessions.save(session);
-  }
-
-  /** Sends the prompt to one machine, follows its steps, and keeps the image it made. */
-  private async sendImage(
-    entry: ActiveSession,
-    round: LiveRound,
-    run: LiveRun,
-    body: Record<string, unknown>,
-    loadMs: number | null,
-  ): Promise<void> {
-    const { machine } = run;
-    if (!round.warmup) run.provenance.request ??= body;
-    run.view.state = 'streaming';
-    run.view.live = { ...run.view.live, steps: { done: 0, total: Number(body.steps) || 0 } };
-    run.requestAt = performance.now();
-    run.view.requestedAtMs = performance.timeOrigin + run.requestAt;
-    entry.starts.set(run.view.id, run.view.requestedAtMs);
-    const outcome = await generateImage(machine, body, {
-      signal: AbortSignal.any([entry.controller.signal, round.controller.signal]),
-      timeoutMs: this.deps.timings.totalTimeoutMs,
-      pollMs: this.deps.timings.imagePollMs,
-      onStep: (done, total) => {
-        run.view.live = { ...run.view.live, steps: { done, total } };
-      },
-    });
-    if (outcome.cancelled) {
-      this.finishRun(entry, round, run, 'cancelled', null);
-      return;
-    }
-    if (outcome.error) {
-      this.finishRun(entry, round, run, 'failed', `${machine.name}: ${outcome.error}`);
-      return;
-    }
-    if (outcome.status !== 200) {
-      this.finishRun(
-        entry,
-        round,
-        run,
-        'failed',
-        detailOf(outcome.body) || `The image request answered HTTP ${outcome.status ?? 'nothing'}.`,
-      );
-      return;
-    }
-    const totalMs = outcome.endAt - outcome.requestAt;
-    const first = ((outcome.body as { images?: unknown[] } | null)?.images?.[0] ?? {}) as {
-      id?: unknown;
-      seed?: unknown;
-      width?: unknown;
-      height?: unknown;
-    };
-    const galleryId = typeof first.id === 'string' ? first.id : null;
-    const steps = Number(body.steps) || 0;
-    const metrics = stepMetrics(outcome.timeline, Math.max(outcome.totalSteps, steps), totalMs);
-    // The image and the settings that served are read after the timing is done.
-    const [png, after] = await Promise.all([
-      galleryId && !round.warmup ? fetchGalleryImage(machine, galleryId) : Promise.resolve(null),
-      round.warmup ? Promise.resolve(null) : readImageStatus(machine),
-    ]);
-    const stored = png
-      ? await this.deps.images.save(entry.session.id, run.view.id, png).catch(() => false)
-      : false;
-    if (after?.status) run.provenance.imageAfter = after.status;
-    const num = (v: unknown) => (typeof v === 'number' ? v : null);
-    run.view.image = {
-      galleryId,
-      stored,
-      width: num(first.width),
-      height: num(first.height),
-      seed: num(first.seed),
-      steps,
-      loadMs: loadMs === null ? null : round3(loadMs),
-      timeline: outcome.timeline,
-      totalSteps: Math.max(outcome.totalSteps, steps),
-      firstStepMs: metrics.firstStepMs === null ? null : round3(metrics.firstStepMs),
-      lastStepMs: metrics.lastStepMs === null ? null : round3(metrics.lastStepMs),
-      stepsPerSec: metrics.stepsPerSec,
-      decodeTailMs: metrics.decodeTailMs === null ? null : round3(metrics.decodeTailMs),
-      resolutionMs: metrics.resolutionMs,
-      totalMs: round3(totalMs),
-      engine: after?.status?.engine ?? null,
-      device: after?.status?.device ?? null,
-      dtype: after?.status?.dtype ?? null,
-      speedMode: after?.status?.speedMode ?? null,
-    };
-    run.view.live = {
-      ...run.view.live,
-      elapsedMs: totalMs,
-      steps: { done: steps, total: Math.max(outcome.totalSteps, steps) },
-    };
-    run.view.loopLagMs = lagOf(round.lag);
-    const start = performance.timeOrigin + outcome.requestAt;
-    entry.phases.set(run.view.id, {
-      phases: {
-        start,
-        firstToken: metrics.firstStepMs === null ? null : start + metrics.firstStepMs,
-        lastToken: metrics.lastStepMs === null ? null : start + metrics.lastStepMs,
-        end: start + totalMs,
-      },
-      outputTokens: null,
-    });
-    this.finishRun(entry, round, run, 'done', null);
-  }
-
-  /**
-   * A transcription round: every machine gets the model loaded if it is not, a clean monitor, a
-   * round-trip check, then the same audio together or in turns.
-   */
-  private async runTranscribeRound(
-    entry: ActiveSession,
-    config: TranscribeConfig,
-    index: number,
-    warmup: boolean,
-  ): Promise<void> {
-    const { session, controller } = entry;
-    const signal = controller.signal;
-    const audio = warmup ? await warmupAudio() : entry.audio;
-    if (!audio) return;
-    const view: StoredRound = {
-      index,
-      startedAt: null,
-      finishedAt: null,
-      sendSkewMs: null,
-      order: [],
-      nonce: null,
-      runs: entry.machines.map((machine) => newRun(machine, audioRunLabel(config))),
-      loopLagMs: null,
-      flags: [],
-    };
-    const round: LiveRound = {
-      view,
-      warmup,
-      lag: monitorEventLoopDelay({ resolution: 10 }),
-      cancelId: randomUUID(),
-      controller: new AbortController(),
-      truncatedBy: null,
-      runs: entry.machines.map((machine, i) => ({
-        view: view.runs[i] as StoredRun,
-        machine,
-        provenance: session.provenance[i] as MachineProvenance,
-        unsentReasoning: '',
-        unsentAnswer: '',
-        requestAt: null,
-        firstTokenAt: null,
-        lastTokenAt: null,
-      })),
-    };
-    for (const [i, run] of round.runs.entries()) run.view.modelBefore = entry.models[i] ?? null;
-    if (warmup) session.warmup = view;
-    else session.rounds.push(view);
-    entry.current = round;
-    this.broadcast(entry, { type: 'round', warmup, round: structuredClone(publicRound(view)) });
-
-    for (const [i, run] of round.runs.entries()) {
-      const why = entry.unready[i];
-      if (why) this.finishRun(entry, round, run, 'failed', why);
-    }
-    // Machines that failed before the round, or whose model would not load, sit it out.
-    const ready = round.runs.filter(
-      (run, i) => entry.models[i] !== null && run.view.finishedAt === null,
-    );
-
-    // The sidecar unloads after idle minutes, so every round makes sure the model is there.
-    this.setProgress(entry, 'loading', warmup ? null : index);
-    const loads = new Map<string, number | null>();
-    await Promise.all(
-      ready.map(async (run) => {
-        const loaded = await ensureSttModel(run.machine, config, signal);
-        if (loaded.cancelled) {
-          this.finishRun(entry, round, run, 'cancelled', null);
-        } else if (loaded.error) {
-          this.finishRun(entry, round, run, 'failed', loaded.error);
-          // A model that did not load is not tried again in the next rounds.
-          const i = entry.machines.indexOf(run.machine);
-          if (!signal.aborted) entry.unready[i] = `The speech model did not load: ${loaded.error}`;
-        } else loads.set(run.view.id, loaded.loadMs);
-      }),
-    );
-    const sending = ready.filter((run) => run.view.finishedAt === null);
-    await Promise.all(sending.map((run) => clearMonitor(run.machine)));
-    if (!warmup && sending.length > 0) {
-      this.setProgress(entry, 'rtt', index);
-      const rtts = await Promise.all(
-        sending.map((run) => measureRtt(run.machine.baseUrl, { signal })),
-      );
-      sending.forEach((run, i) => {
-        run.view.rtt = rtts[i] ?? null;
-      });
-    }
-    if (!signal.aborted && sending.length > 0) {
-      this.setProgress(entry, warmup ? 'warmup' : 'running', warmup ? null : index);
-      round.lag.enable();
-      view.startedAt = new Date().toISOString();
-      const fields: TranscribeRequest = {
-        model: config.model,
-        language: config.language,
-        engine: config.engine,
-        device: config.device,
-      };
-      const send = (run: LiveRun) =>
-        this.sendAudio(entry, round, run, audio, fields, loads.get(run.view.id) ?? null);
-      if (session.plan.sequencing === 'concurrent') {
-        const pending = sending.map((run) => send(run));
-        view.order = sending.map((run) => run.machine.id);
-        const first = Math.min(...sending.map((run) => run.requestAt ?? 0));
-        const last = Math.max(...sending.map((run) => run.requestAt ?? 0));
-        view.sendSkewMs = round3(last - first);
-        for (const run of sending) run.view.sendOffsetMs = round3((run.requestAt ?? 0) - first);
-        await Promise.all(pending);
-      } else {
-        const order = abbaOrder(sending, warmup ? 0 : index);
-        view.order = order.map((run) => run.machine.id);
-        for (const run of order) run.view.state = 'queued';
-        for (const run of order) {
-          if (signal.aborted) break;
-          await send(run);
-        }
-      }
-      round.lag.disable();
-      view.loopLagMs = lagOf(round.lag);
-    }
-    for (const run of round.runs) {
-      if (signal.aborted) this.finishRun(entry, round, run, 'cancelled', null);
-    }
-    view.finishedAt = new Date().toISOString();
-    if (!warmup) {
-      for (const run of view.runs) {
-        if (run.transcription && audio.reference) {
-          run.transcription.wer = wordErrorRateWithin(audio.reference, run.transcription.text);
-        }
-      }
-      const names = new Map(session.machines.map((m) => [m.id, m.name]));
-      view.flags = roundFlags(view.runs, names, view.loopLagMs);
-    }
-    this.flush(entry);
-    this.broadcast(entry, { type: 'round', warmup, round: structuredClone(publicRound(view)) });
-    entry.current = null;
-    this.attachTelemetry(entry);
-    await this.deps.sessions.save(session);
-  }
-
-  /** Sends the audio to one machine and turns its answer into a transcription result. */
-  private async sendAudio(
-    entry: ActiveSession,
-    round: LiveRound,
-    run: LiveRun,
-    audio: Audio,
-    fields: TranscribeRequest,
-    loadMs: number | null,
-  ): Promise<void> {
-    const { machine } = run;
-    run.view.state = 'streaming';
-    run.requestAt = performance.now();
-    run.view.requestedAtMs = performance.timeOrigin + run.requestAt;
-    entry.starts.set(run.view.id, run.view.requestedAtMs);
-    const outcome = await transcribe(machine, audio, fields, {
-      signal: AbortSignal.any([entry.controller.signal, round.controller.signal]),
-      timeoutMs: this.deps.timings.totalTimeoutMs,
-    });
-    if (!round.warmup) {
-      run.provenance.request ??= {
-        ...fields,
-        route:
-          outcome.route === 'raw'
-            ? '/api/inference/audio/transcribe/raw'
-            : '/v1/audio/transcriptions',
-        file: `${audio.name}, ${audio.bytes.length} bytes`,
-      };
-    }
-    if (outcome.cancelled) {
-      this.finishRun(entry, round, run, 'cancelled', null);
-      return;
-    }
-    if (outcome.error) {
-      this.finishRun(entry, round, run, 'failed', `${machine.name}: ${outcome.error}`);
-      return;
-    }
-    if (outcome.status !== 200) {
-      this.finishRun(
-        entry,
-        round,
-        run,
-        'failed',
-        detailOf(outcome.body) || `The transcription answered HTTP ${outcome.status ?? 'nothing'}.`,
-      );
-      return;
-    }
-    const body = (outcome.body ?? {}) as { text?: unknown; language?: unknown; duration?: unknown };
-    const text = typeof body.text === 'string' ? body.text.trim() : '';
-    const audioSeconds =
-      typeof body.duration === 'number' && body.duration > 0 ? body.duration : audio.seconds;
-    const bodySentAt = outcome.bodySentAt ?? outcome.requestAt;
-    const headersAt = outcome.headersAt ?? outcome.endAt;
-    const uploadMs = bodySentAt - outcome.requestAt;
-    const processingMs = headersAt - bodySentAt;
-    // Only the OpenAI-shaped route leaves a monitor row with Unsloth's own processing time.
-    const [serverProcessingMs, after] = round.warmup
-      ? [null, null]
-      : await Promise.all([
-          outcome.route === 'openai' ? readTranscriptionMonitor(machine) : Promise.resolve(null),
-          readSttStatus(machine),
-        ]);
-    if (after?.status) run.provenance.sttAfter = after.status;
-    const rate = (ms: number | null) =>
-      audioSeconds && ms !== null && ms > 0 ? audioSeconds / (ms / 1000) : null;
-    run.view.answer = text;
-    run.view.transcription = {
-      text,
-      language: typeof body.language === 'string' ? body.language : null,
-      audioSeconds,
-      bytes: audio.bytes.length,
-      uploadMs: round3(uploadMs),
-      processingMs: round3(processingMs),
-      serverProcessingMs,
-      rtf: rate(processingMs),
-      serverRtf: rate(serverProcessingMs),
-      loadMs: loadMs === null ? null : round3(loadMs),
-      // Scored after the round: aligning a long transcript would block the other machines' timing.
-      wer: null,
-      engine: after?.status?.loadedEngine ?? null,
-      device: after?.status?.device ?? null,
-    };
-    run.view.live = { ...run.view.live, elapsedMs: outcome.endAt - outcome.requestAt };
-    run.view.loopLagMs = lagOf(round.lag);
-    const start = performance.timeOrigin + outcome.requestAt;
-    entry.phases.set(run.view.id, {
-      phases: {
-        start,
-        firstToken: start + uploadMs,
-        lastToken: start + uploadMs + processingMs,
-        end: start + (outcome.endAt - outcome.requestAt),
-      },
-      outputTokens: null,
-    });
-    this.finishRun(entry, round, run, 'done', null);
-  }
-
-  /** Sends one machine's request; the moment it leaves is stamped before this returns. */
   /** Opens one stream: Unsloth's chat completions, or the cloud provider's own API. */
   private open(
     machine: StoredMachine,
@@ -1983,7 +1289,7 @@ export class SessionManager {
         },
       };
       run.view.modelAfter = machine.cloud.model?.id ?? null;
-    } else if (textOnlyServer(machine.server)) {
+    } else if (otherServer(machine.server)) {
       // LM Studio's stats come apart; Ollama's and llama-server's arrive as llama.cpp timings.
       const source = serverName(machine.server, run.provenance.statusBefore);
       run.view.server =
@@ -2010,8 +1316,7 @@ export class SessionManager {
     } else if (round.warmup) {
       run.view.server = { timings, monitor: null };
     } else {
-      const prompt = entry.session.workload === 'text' ? entry.session.config.prompt : '';
-      const sent = withNonce(prompt, round.view.nonce);
+      const sent = withNonce(entry.session.config.prompt, round.view.nonce);
       const [monitor, after] = await Promise.all([
         readMonitorRow(machine, sent),
         readModelStatus(machine),
@@ -2095,7 +1400,7 @@ export class SessionManager {
     if (outcome.failure === 'http' && machine.cloud) {
       return failed(cloudFailure(machine.cloud.provider, outcome.status, outcome.errorBody));
     }
-    if (outcome.failure === 'http' && textOnlyServer(machine.server)) {
+    if (outcome.failure === 'http' && otherServer(machine.server)) {
       const said =
         machine.server === 'lmstudio'
           ? lmErrorMessage(outcome.errorBody)
@@ -2120,7 +1425,7 @@ export class SessionManager {
     const inBandError = outcome.timeline.events.find((e) => e.event.type === 'error')?.event;
     const source = machine.cloud
       ? CLOUD_INFO[machine.cloud.provider].label
-      : textOnlyServer(machine.server)
+      : otherServer(machine.server)
         ? SERVER_LABEL[machine.server]
         : 'Unsloth';
     if (inBandError?.type === 'error') return failed(`${source} reported: ${inBandError.message}`);

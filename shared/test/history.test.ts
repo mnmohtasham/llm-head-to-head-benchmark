@@ -112,22 +112,7 @@ describe('the series', () => {
     expect(HISTORY_METRICS).toEqual({
       text: ['decode', 'ttft', 'pass', 'codeScore'],
       throughput: ['aggregate', 'ttftMedian'],
-      transcribe: ['rtf'],
-      image: ['stepsPerSec'],
     });
-    const stt = (day: number, rtf: number, serverRtf: number | null) =>
-      on(day, {
-        kind: 'transcribe',
-        workload: 'transcribe',
-        quant: null,
-        engine: 'whisper.cpp on cuda',
-        prompt: null,
-        promptText: null,
-        thinking: null,
-        settings: 'LibriSpeech clip, en',
-        metrics: { rtf, rtfServer: serverRtf },
-        means: { rtf, rtfServer: serverRtf },
-      });
     // A text history whose runs were never graded has no pass-rate chart.
     const plain = [on(1), on(2)];
     expect(runHistory(plain, plain[0]!).series.map((one) => one.key)).toEqual(['decode', 'ttft']);
@@ -140,12 +125,6 @@ describe('the series', () => {
       'ttft',
       'pass',
     ]);
-    const runs = [stt(1, 20, 24), stt(2, 18, 21)];
-    const [rtf] = runHistory(runs, runs[0]!).series;
-    expect(rtf).toMatchObject({ key: 'rtf', serverKey: 'rtfServer', label: 'Real-time factor' });
-    expect(rtf?.summary?.text).toBe(
-      'Latest 21.0× on 2026-10-02 is 13% slower than the best, 24.0× on 2026-10-01. Both are the servers’ own numbers.',
-    );
   });
 });
 

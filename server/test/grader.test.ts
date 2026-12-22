@@ -1,12 +1,19 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { CodeGrader } from '../src/grader';
-import { gradeAnswer } from '../src/grading';
+import { gradeAnswer as grade } from '../src/grading';
 import { HUMANEVAL } from '../src/packs';
 
 // Set before the sandbox starts: it must not see it.
 process.env.GRADER_TEST_SECRET = 'not for the sandbox';
 const grader = new CodeGrader({ timeoutMs: 4000, startTimeoutMs: 60_000, idleMs: 60_000 });
 afterAll(() => grader.close());
+
+/** Every answer here is to a graded prompt. */
+async function gradeAnswer(...args: Parameters<typeof grade>) {
+  const graded = await grade(...args);
+  if (!graded) throw new Error('not a graded prompt');
+  return graded;
+}
 
 const fenced = (code: string) => `Here it is:\n\n\`\`\`python\n${code}\n\`\`\`\n`;
 

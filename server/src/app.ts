@@ -7,13 +7,10 @@ import path from 'node:path';
 import fastifyStatic from '@fastify/static';
 import type { ApiErrorBody } from '@duel/shared';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
-import { AudioStore } from './audio';
 import { SECURITY_HEADERS } from './headers';
 import { LiveStreams } from './live';
 import { registerAuth } from './auth';
 import { CodeGrader, DEFAULT_GRADER, type GraderOptions } from './grader';
-import { ImageStore } from './imagestore';
-import { chatRestorer } from './restore';
 import { ResultStore } from './results';
 import { DEFAULT_LOAD_TIMINGS, LoadManager, type LoadTimings } from './loads';
 import { ModelCatalog } from './models';
@@ -143,8 +140,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     options.logger && typeof options.logger === 'object'
       ? { redact: { paths: REDACTED_LOG_PATHS, censor: '[redacted]' }, ...options.logger }
       : (options.logger ?? false);
-  // A request body must arrive within ten minutes: long enough for the largest audio file on a
-  // slow network, short enough that a stalled upload cannot hold a socket for ever.
+  // A request body must arrive within ten minutes: long enough for a slow network, short
+  // enough that a stalled one cannot hold a socket for ever.
   const app = Fastify({
     logger,
     bodyLimit: 64 * 1024,
@@ -157,9 +154,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
       if (!reply.hasHeader(name)) reply.header(name, value);
     }
-    // Answers hold machines, runs and settings: no cache keeps a copy, unless the route said how
-    // long its answer keeps (the race images and the bundled clip, which never change).
-    if (request.url.startsWith('/api/') && !reply.hasHeader('cache-control')) {
+    // Answers hold machines, runs and settings: no cache keeps a copy.
+    if (request.url.startsWith('/api/')) {
       reply.header('cache-control', 'no-store');
     }
     // Large JSON answers, such as every run or a long race, go gzipped to browsers that take it,
@@ -250,14 +246,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const streams = new LiveStreams();
   endStreams = () => streams.endAll();
   registerTelemetryRoutes(app, { store, telemetry, streams });
-  const audio = new AudioStore(options.dataDir);
-  const images = new ImageStore(options.dataDir);
-  // Audio arrives as the raw file; the upload route alone raises the size limit.
-  app.addContentTypeParser(
-    /^(application\/octet-stream|audio\/|video\/)/,
-    { parseAs: 'buffer' },
-    (_request, body, done) => done(null, body),
-  );
   const sessionStore = new SessionStore(options.dataDir, app.log);
   await sessionStore.init();
   const results = new ResultStore(options.dataDir, { version, build });
@@ -283,16 +271,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     log: app.log,
     isLoading,
     telemetry,
-    audio,
-    images,
     results,
-    restoreText: chatRestorer({ catalog, loads, store }),
     grader,
   });
   racing = () => sessions.racing();
   racingOn = (id) => sessions.racingOn(id);
-  const races = new RaceStarter({ store, sessions, isLoading, audio });
-  registerSessionRoutes(app, { store, sessions, races, streams, audio, images, results });
+  const races = new RaceStarter({ store, sessions, isLoading });
+  registerSessionRoutes(app, { store, sessions, races, streams, results });
   const suiteStore = new SuiteStore(options.dataDir, app.log);
   await suiteStore.init();
   const suites = new SuiteManager({

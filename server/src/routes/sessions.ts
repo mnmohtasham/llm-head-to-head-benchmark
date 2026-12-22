@@ -13,18 +13,13 @@ import {
   type PreflightIssue,
   type SessionStreamMessage,
 } from '@duel/shared';
-import { createReadStream } from 'node:fs';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { AUDIO_UPLOAD_LIMIT, type AudioStore, CLIP_PATH } from '../audio';
 import { PREVIEW_HEADERS, STREAM_HEADERS } from '../headers';
 import { STREAM_BACKLOG_BYTES } from '../limits';
-import { listImageModels, readImageStatus } from '../imagegen';
 import { sseData, type LiveStreams } from '../live';
-import type { ImageStore } from '../imagestore';
 import { fileJson, resultFileName, type ResultStore } from '../results';
 import type { RaceStarter } from '../races';
-import { readSttStatus } from '../stt';
 import { presetViews } from '../presets';
 import type { SessionManager } from '../sessions';
 import type { MachineStore, StoredMachine } from '../store';
@@ -66,99 +61,10 @@ export function registerSessionRoutes(
     sessions: SessionManager;
     races: RaceStarter;
     streams: LiveStreams;
-    audio: AudioStore;
-    images: ImageStore;
     results: ResultStore;
   },
 ): void {
-  const { store, sessions, races, streams, audio, images, results } = deps;
-
-  /** A machine's image model status, and the image models on its disk. */
-  app.get<IdParams>('/api/machines/:id/image', async (request, reply) => {
-    const machine = store.get(request.params.id);
-    if (!machine) return fail(reply, 404, 'not_found', 'There is no machine with that id.');
-    const [status, models] = await Promise.all([
-      readImageStatus(machine),
-      listImageModels(machine),
-    ]);
-    return {
-      machineId: machine.id,
-      status: status.status,
-      error: status.error,
-      models: models.models,
-      modelsError: models.error,
-    };
-  });
-
-  /** The image one run of a race made, as Model Duel kept it. */
-  app.get<{ Params: { id: string; runId: string } }>(
-    '/api/sessions/:id/images/:runId',
-    async (request, reply) => {
-      const png = await images.load(request.params.id, request.params.runId);
-      if (!png) return fail(reply, 404, 'not_found', 'There is no image for that run.');
-      return reply
-        .header('content-type', 'image/png')
-        .header('cache-control', 'private, max-age=31536000, immutable')
-        .send(png);
-    },
-  );
-
-  /**
-   * Audio for a transcription race, sent as the raw file; stored by its hash. One file arrives at
-   * a time, since each is held in memory until it is stored.
-   */
-  const uploads = new WeakSet<object>();
-  const endUpload = async (request: object) => {
-    if (uploads.delete(request)) uploading -= 1;
-  };
-  let uploading = 0;
-  app.post<{ Querystring: { name?: string } }>(
-    '/api/audio',
-    {
-      bodyLimit: AUDIO_UPLOAD_LIMIT,
-      onRequest: async (request, reply) => {
-        if (uploading > 0) {
-          return fail(
-            reply,
-            429,
-            'busy',
-            'Another audio file is still arriving. Try again when it has finished.',
-          );
-        }
-        uploading += 1;
-        uploads.add(request);
-      },
-      onResponse: endUpload,
-      onRequestAbort: endUpload,
-    },
-    async (request, reply) => {
-      const body = request.body;
-      if (!Buffer.isBuffer(body) || body.length === 0) {
-        return fail(reply, 400, 'validation', 'Send the audio file as the request body.');
-      }
-      const saved = await audio.save(
-        String(request.query.name ?? 'audio'),
-        String(request.headers['content-type'] ?? ''),
-        new Uint8Array(body.buffer, body.byteOffset, body.length),
-      );
-      return reply.code(201).send(saved);
-    },
-  );
-
-  /** A machine's speech-to-text: engines, what is on disk and what is in memory. */
-  app.get<IdParams>('/api/machines/:id/stt', async (request, reply) => {
-    const machine = store.get(request.params.id);
-    if (!machine) return fail(reply, 404, 'not_found', 'There is no machine with that id.');
-    return { machineId: machine.id, ...(await readSttStatus(machine)) };
-  });
-
-  /** The bundled LibriSpeech clip, to listen to. */
-  app.get('/api/audio/clip.wav', async (_request, reply) =>
-    reply
-      .header('content-type', 'audio/wav')
-      .header('cache-control', 'public, max-age=86400')
-      .send(createReadStream(CLIP_PATH)),
-  );
+  const { store, sessions, races, streams, results } = deps;
 
   app.get('/api/presets', async () => ({ presets: presetViews() }));
 

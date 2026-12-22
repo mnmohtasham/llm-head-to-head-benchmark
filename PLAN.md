@@ -10,9 +10,8 @@ v2.3 records the session file, the stream messages and the measured send skew fr
 sections 3, 5.9 and 6. v2.4 records the RTT method and the gate as built in phase 5, in section 5. v2.5
 records prefill, fixed length, pre-flight and the cache measurements of phase 6, in section 5. v2.6
 records the telemetry measurements of phase 7, in sections 2.6 and 4.4. v2.7 records the report as
-built in phase 8, in section 7. v2.8 records transcription as built in phase 9, in sections 2.4, 4.2,
-6 and 9. v2.9 records image generation, verified from source and built in phase 10, in sections
-2.5, 4.3, 6 and 9. v2.10 records throughput mode as built in phase 11, in sections 4.1, 6 and 9. v2.11 records the agent and the
+built in phase 8, in section 7. v2.8 and v2.9 recorded transcription
+(phase 9) and image generation (phase 10), both removed in phase 28 at Mani's request. v2.10 records throughput mode as built in phase 11, in sections 4.1, 6 and 9. v2.11 records the agent and the
 command workload of phase 12, in sections 3, 6 and 7. v2.12 adds result files (phase 13), in section 7.1. v2.13 adds cloud reference models (phase 14), in
 sections 2.7, 6 and 9. v2.14 adds the Results tab (phase 15), in sections 6 and 7.2. v2.15 allows up to 100 rounds summed up by
 median or average (phase 16), in sections 5 and 6. v2.16 sends runs to a public results service
@@ -20,7 +19,7 @@ median or average (phase 16), in sections 5 and 6. v2.16 sends runs to a public 
 its agent (phase 19), at Mani's request. v2.19 packages the controller for Docker (phase 20), in
 sections 3 and 8, and records how far output length moves between rounds, in section 5. v2.20
 makes it ready for production and open source (phase 21): an optional password and the security
-measures in section 3, test servers that only the tests start in section 9, and no demo. v2.25 adds the code check, the page preview and the coding test preset (phase 24), in sections 4.1, 6 and 7. v2.28 (phase 27) adds graded HumanEval packs, the code grader's sandbox and the code check score kept with each run, in sections 5.17 and 8. v2.27 (phase 26) makes the standard conditions version 2, with how the model was loaded, adds a per-machine verdict to result files, a busy-GPU round flag, a standard-only history and a suite score that does not depend on the other machines, in sections 5.16 and 7.4. v2.26 (phase 25) adds the standard conditions of a test in section 5.16, standard suites and the suite index in section 7.4, and what a sweep for defects changed in sections 3 and 8. v2.21 makes LLM Bench the only results service, in section 7.3. v2.22 makes headlines use the servers' own numbers and sends only runs with a standard prompt, in sections 5 and 7.3. v2.23 (phase 22) adds Ollama and OpenAI-compatible machines in section 2.9, comparing runs and a machine's history in section 7.2, benchmark suites in section 7.4, and what a review of timing, size, shutdown and security changed, in sections 3 and 8. v2.24 (phase 23) adds Unsloth's KV cache, speculative decoding, vision and llama-server load settings, verified against the installed Unsloth Studio 2026.11.3 backend, in section 2.3, the comparisons they need in section 5, and forms that remember their settings in section 7.
+measures in section 3, test servers that only the tests start in section 9, and no demo. v2.25 adds the code check, the page preview and the coding test preset (phase 24), in sections 4.1, 6 and 7. v3.0 (phase 28) removes the transcription and image workloads, adds the skill packs and the scorecard, and makes the standard conditions version 3, in sections 5.18 and 7.4. v2.28 (phase 27) adds graded HumanEval packs, the code grader's sandbox and the code check score kept with each run, in sections 5.17 and 8. v2.27 (phase 26) makes the standard conditions version 2, with how the model was loaded, adds a per-machine verdict to result files, a busy-GPU round flag, a standard-only history and a suite score that does not depend on the other machines, in sections 5.16 and 7.4. v2.26 (phase 25) adds the standard conditions of a test in section 5.16, standard suites and the suite index in section 7.4, and what a sweep for defects changed in sections 3 and 8. v2.21 makes LLM Bench the only results service, in section 7.3. v2.22 makes headlines use the servers' own numbers and sends only runs with a standard prompt, in sections 5 and 7.3. v2.23 (phase 22) adds Ollama and OpenAI-compatible machines in section 2.9, comparing runs and a machine's history in section 7.2, benchmark suites in section 7.4, and what a review of timing, size, shutdown and security changed, in sections 3 and 8. v2.24 (phase 23) adds Unsloth's KV cache, speculative decoding, vision and llama-server load settings, verified against the installed Unsloth Studio 2026.11.3 backend, in section 2.3, the comparisons they need in section 5, and forms that remember their settings in section 7.
 
 ## 0. Decisions so far
 
@@ -29,9 +28,9 @@ measures in section 3, test servers that only the tests start in section 9, and 
 | Model servers | Unsloth Desktop / Studio on every machine (macOS and Linux). The app never runs models itself. |
 | Controller placement | Any machine: a third one, or one of the two. Machine addresses and API keys are entered in the app. |
 | Network | Wi-Fi. Every client-observed number is paired with a server-reported number so network noise is visible instead of hidden. |
-| Workloads | Text generation, transcription and image generation. A video encode workload was built in phase 12 and removed in phase 19. |
+| Workloads | Text generation, as latency or throughput. A video encode workload was built in phase 12 and removed in phase 19; transcription and image generation were built in phases 9 and 10 and removed in phase 28. |
 | Models | Thinking models are in scope. Thinking is an explicit per-session switch, never the model default. |
-| Quality | Word error rate for transcription, blind vote for text, side-by-side for images. |
+| Quality | Blind vote, and graded tests. |
 | Concurrency | Single-stream latency is the core. A "parallel requests" mode is an optional later phase. |
 | Telemetry | Live GPU, CPU, RAM, power and temperature come from Unsloth's own routes, so nothing runs on the machines but Unsloth. |
 | Cloud models | OpenAI, Anthropic and Google Gemini models join text races as references, never as machines (phase 14). |
@@ -43,10 +42,9 @@ over HTTP, so the app only polls.
 ## 1. Goal
 
 A single-user local web app that runs the same AI workload on two or more machines that each run Unsloth
-Studio, shows every machine live, and produces a fair comparison report. Workloads: text generation
-(streaming, thinking models), speech-to-text, image generation. Look and feel follow the reference tool:
-one config bar per workload, one pane per machine with live telemetry, a scoreboard with ratio headlines,
-a results log.
+Studio, shows every machine live, and produces a fair comparison report. The workload is text generation
+(streaming, thinking models). Look and feel follow the reference tool: one config bar, one pane per machine
+with live telemetry, a scoreboard with ratio headlines, a results log.
 
 ## 2. Verified Unsloth Studio API surface
 
@@ -108,7 +106,7 @@ Lifecycle:
   `requested_ctx_checkpoints`, `requested_cache_ram`, `requested_spec_draft_cache_type` and
   `requested_llama_extra_args`, each null when the load left llama.cpp's default. A version without a
   field leaves it out, which Model Duel keeps apart from a default. Model Duel sends only what applies to
-  the model's format and keeps the rest at the defaults in its load record; a reload (after an image race,
+  the model's format and keeps the rest at the defaults in its load record; a reload (after a slot change,
   or pre-flight's "Reload with N slots") reuses Model Duel's last load of that model, or else what the
   status shows.
   Blocks until loaded and returns `LoadResponse` with `status: loaded` or `already_loaded`, `model`,
@@ -186,9 +184,8 @@ Behaviours that matter:
   six-entry prompt cache regardless of seed. So `seed` is not a symmetric cache switch; see section 5.
 - Admission control is on by default: requests beyond `n_parallel` slots queue FIFO instead of failing.
   Slots are fixed at load time.
-- Idle auto-unload is off by default for chat and media models. STT sidecars unload after five idle minutes.
-- One GPU owner at a time. Loading an image or video model evicts the chat model and vice versa. STT runs
-  alongside the chat model.
+- Idle auto-unload is off by default for chat models.
+- One GPU owner at a time. Loading an image or video model in Unsloth evicts the chat model and vice versa.
 - Auto-switch and auto-download of models named in `/v1` requests are off by default. The app loads models
   explicitly and never relies on them.
 - Speculative decoding. GGUF loads take `speculative_type`: `auto` (DSpark or DFlash when the model ships a
@@ -205,85 +202,9 @@ Behaviours that matter:
 - Token counting. `POST /v1/chat/count_tokens` with the chat messages returns `input_tokens` from the
   loaded tokenizer. It answers 503 while a generation is running, so it is only used before a round.
 
-### 2.4 Transcription
+### 2.4 and 2.5 Transcription and image generation
 
-- `GET /api/inference/audio/stt/status`: availability per engine and the resident model.
-- `POST /api/inference/audio/stt/load` with `{model, engine, device}` returns `{loaded_model, device}`.
-  Curated models: `tiny`, `base`, `small` (default), `large-v3-turbo`, `large-v3`, mapped to
-  `unsloth/whisper-*` repos; a validated Hugging Face `owner/model` id also works.
-  Engines: `transformers` (default, PyTorch; on Apple Silicon this runs fp32 on MPS and is slow),
-  `gguf` (whisper.cpp `whisper-server`, about 2.5x faster on Apple Silicon and CPU, needs the binary built
-  by `scripts/build_whisper_cpp.sh`; it silently falls back to transformers when the binary is missing),
-  `mtmd` (llama.cpp, Qwen3-ASR). Device: `auto`, `cpu`, `gpu`.
-- `POST /v1/audio/transcriptions`, multipart: `file`, `model` (curated id, HF id, or `whisper-1` for the
-  default), `language`, `response_format`. `verbose_json` returns `{task, language, duration, text}` and
-  requires `language`; there are no segment timestamps. `json` returns `{text}`.
-- `POST /api/inference/audio/stt/unload`.
-- Monitor rows exist for `/v1/audio/transcriptions`. Their `duration_ms` starts after the upload has been
-  fully received, so it is the server-side processing time without the upload.
-- Status as read from the RTX machine (Studio v0.1.815-beta): top level `{available, loaded_model, loading,
-  device, keep_alive_seconds: 300, default_model: "small", models}`, and one object per engine
-  (`transformers`, `gguf`, `mtmd`) with `{available, loaded_model, loading, device, models,
-  downloaded_models, download}`. `mtmd` offers `qwen3-asr-0.6b` and `qwen3-asr-1.7b`. Loading a model that
-  is not in `downloaded_models` starts a download, so pre-flight refuses it.
-- `DELETE /api/inference/monitor` clears the caller's own monitor rows.
-- **The OpenAI-shaped route ignores the loaded engine.** `/v1/audio/transcriptions` serves a Whisper id
-  with the default engine, Transformers, whatever `stt/load` loaded; only Qwen3-ASR ids go to mtmd. A
-  GGUF race through it failed on the RTX machine with "STT model 'large-v3-turbo' is not downloaded",
-  because only the GGUF copy was on disk. Unsloth's own `POST /api/inference/audio/transcribe/raw` takes
-  the audio as the raw body and `model`, `language`, `engine` and `device` in the query, and answers
-  `{text, language, duration, model}`. Model Duel uses it, and falls back to the multipart route only
-  when it answers 404 or 405. Only the multipart route leaves a monitor row, so Unsloth's own
-  processing time is missing on the raw route. Loads and transcriptions of a model that is not on disk
-  answer 409.
-
-### 2.5 Image generation
-
-Verified against the backend source (`routes/inference.py`, `models/inference.py`,
-`core/inference/diffusion.py`, `gpu_arbiter.py`) and the RTX machine on 2026-09-25. All image routes
-are under `/api/inference/images/` only.
-
-- `POST .../load` with `{model_path, gguf_filename, model_kind, memory_mode, speed_mode, transformer_quant,
-  text_encoder_quant, cpu_offload, ...}`. A GGUF image model is named by `gguf_filename`, the file inside the
-  repo, which `GET /api/models/gguf-variants` lists; there is no `gguf_variant` field. The route **returns at
-  once** with the status of whatever is resident; the load runs in a thread, so poll
-  `GET .../load-progress` (`{phase: null|downloading|finalizing|ready|error, bytes_downloaded,
-  bytes_total, fraction, error}`) until `ready` or `error`. A model that is not on disk is **downloaded**,
-  so pre-flight must check the files first. Loading the same model again rebuilds it; there is no
-  already-loaded shortcut. 409 for a load in flight, active training, or `gpu_busy` from another account.
-- Load-progress reports no phase only when no load is in flight and no model is loaded. Model Duel waits
-  30 s before treating that as a failed load, and trusts `images/status` in the meantime. A load of the
-  full FLUX.2-klein-9B pipeline on the RTX machine ran past 30 minutes; Model Duel now stops a load it
-  started after 20 minutes, or when the race is cancelled, with `POST .../unload`, so it cannot finish
-  later and hold the GPU, and does not try a model that failed to load again in later rounds.
-- **GPU hand-off:** a GPU image load evicts the chat model (llama-server) as the load starts, even if the
-  load then fails. Nothing reloads it; an explicit `POST /api/inference/load` brings it back and evicts the
-  image model in turn. STT is not part of this hand-off.
-- `GET .../status` (`DiffusionStatusResponse`): `loaded, repo_id, family, base_repo, device, dtype,
-  model_kind, gguf_filename, gguf_variant, cpu_offload, offload_policy, vae_tiling, memory_mode,
-  speed_mode` (the effective one), `speed_optims[]` (those that engaged), `text_encoder_quant,
-  transformer_quant, attention_backend, transformer_cache, workflows, engine: diffusers|sd_cpp,
-  native_mode, fallback_reason`, and `resolved`, a map of `{value, requested, source, status, reason}` per
-  setting. Another account's model shows as `{loaded: true, yours: false}`.
-- `POST .../generate` with `{prompt, negative_prompt, width, height, steps, guidance, seed, batch_size}`:
-  width and height 256 to 2752 in steps of 16 (the family may cap lower), steps 1 to 100 (default 9),
-  guidance 0 to 20 (default 0), seed 0 to 2^53-1 (-1 is refused; null picks one). It blocks until the PNGs
-  are saved and returns `{images: [GalleryImage]}` with `id, url, seed, steps, guidance, width, height,
-  model, gguf_filename, transformer_quant, created_at, ...` and **no timing fields**. A second generate
-  queues behind the first. 409 "No diffusion model is loaded."; 500 on failure, with an OOM hint.
-  `POST .../generate/cancel` cancels.
-- `GET .../generate-progress` gives `{active, step, total_steps, fraction, eta_seconds}`. `step` rises once
-  per denoising step. After the last step it stays at `total_steps` through the VAE decode, then reads
-  0 of 0 while the PNGs are saved, then `active` turns false. `total_steps` grows by `steps` when an out of
-  memory error splits the batch. Polled at 10 Hz for the per-step timeline.
-- Image bytes: `GET .../gallery/{id}/file`, always PNG.
-- Image routes make no monitor rows (only the OpenAI-shaped route does), so every image time is measured
-  by Model Duel.
-- The OpenAI-shaped `POST /v1/images/generations` has no steps or seed control, so it is not used.
-- Engine: diffusers on CUDA, ROCm and XPU; sd.cpp only for GGUF on CPU, or on Apple Silicon with
-  `UNSLOTH_DIFFUSION_SD_CPP_MPS=1`. `speed_mode: off` is the bit-identical baseline; `eager`, `default` and
-  `max` add optimisations and compilation, so they must match on both sides. Unset, GGUF runs `default`.
-- The RTX machine has FLUX.2-klein-9B GGUF Q4_K_M and Qwen-Image-2.1 GGUF Q8_0 and Q4_K_M on disk.
+Removed in phase 28. The routes, as verified for phases 9 and 10, are in this file's history.
 
 ### 2.6 Telemetry
 
@@ -381,11 +302,11 @@ holds the contract and `test-servers/src/lmstudio.ts` copies it.
 
 ### 2.9 Ollama and OpenAI-compatible servers
 
-Two more text-only servers (phase 22), held in `shared/src/engines.ts` with stand-ins in
-`test-servers/src/engines.ts`. `MACHINE_SERVERS` is `unsloth`, `lmstudio`, `ollama` and
-`openai-compatible`; `textOnlyServer` says which race text only, with no speech, images or
-telemetry. Contracts from Ollama's `docs/api.md`, llama.cpp's `tools/server/README.md` and vLLM's
-docs, read on 2026-10-21; neither has been checked against a real machine yet.
+Two more servers (phase 22), held in `shared/src/engines.ts` with stand-ins in
+`test-servers/src/engines.ts`. `MACHINE_SERVERS` is `unsloth`, `lmstudio`, `ollama` and `openai-compatible`;
+`otherServer` is true for all but Unsloth, which alone reports telemetry. Contracts from Ollama's
+`docs/api.md`, llama.cpp's `tools/server/README.md` and vLLM's docs, read on 2026-10-21; neither has been
+checked against a real machine yet.
 
 - **Ollama** (default port 11434, no key unless a proxy asks for one). The probe reads
   `GET /api/version`, `/api/ps` (loaded: `name`, `size`, `size_vram`, `context_length` in newer
@@ -432,7 +353,7 @@ docs, read on 2026-10-21; neither has been checked against a real machine yet.
   and the published port decides who reaches it; `host.docker.internal` is the computer Docker
   runs on.
 - Client: React, Vite, TypeScript, plain CSS. Dark theme, one accent colour per machine.
-- Packages: `server/`, `client/`, `shared/` (types, metric math, SSE parser, workload interfaces),
+- Packages: `server/`, `client/`, `shared/` (types, metric math, SSE parser),
   `test-servers/` (stand-in servers for the tests), `fixtures/` (recorded streams), `data/`.
 - Machine record: `{id, name, baseUrl, apiKey, notes, probe}`. Keys live in `data/machines.json`
   (mode 600) and are never written into session files or exports. The controller binds to loopback
@@ -458,26 +379,15 @@ docs, read on 2026-10-21; neither has been checked against a real machine yet.
   interrupted at startup; unreadable files and files from a newer schema are skipped, not fatal, and
   so, since phase 22, are files that fail to migrate. Files are fsynced before they are renamed into
   place.
-- Workload plugin interface in `shared/`:
-
-```ts
-interface Workload<C> {
-  id: 'text' | 'transcribe' | 'image';
-  configSchema: ZodSchema<C>;
-  presets: Preset<C>[];
-  prepare(machine: Machine, config: C): Promise<PrepareResult>;   // load model, warm engine, timed
-  run(machine: Machine, config: C, ctx: RunContext): AsyncIterable<RunEvent>; // timestamped events
-  metrics(events: RunEvent[], serverSide: ServerSide): RunMetrics;
-  headline(a: RunMetrics, b: RunMetrics): Headline[];              // scoreboard sentences
-}
-```
+- A session's `workload` is always `text`. The start-up scan skips sessions saved for a removed workload
+  (`REMOVED_WORKLOADS`) with one log line that counts them, and leaves their session, result and media
+  files as they are.
 
 ### 3.1 Probe
 
-`POST /api/machines/:id/probe` calls health, system, hardware, status, models, props, stt status, image
-status and one hardware telemetry read. It records which routes answered, versions, GPU inventory and engine
-availability (whisper.cpp binary present or not). The machine card shows the result. Anything the probe
-found missing is greyed out in the UI instead of failing during a session.
+`POST /api/machines/:id/probe` calls health, system, hardware, status, models, props and one hardware
+telemetry read. It records which routes answered, versions and GPU inventory. The machine card shows the
+result. Anything the probe found missing is greyed out in the UI instead of failing during a session.
 
 ## 4. Workloads
 
@@ -532,85 +442,18 @@ tokens over the context divided by the slots a warning, since llama.cpp may spli
 the RTX machine, with 4 slots and a 15,360-token context, `/v1/props` also reported `n_ctx` 15,360.
 Sessions are schema version 8: `mode` and `concurrency` in the text config, `throughput` on each run.
 
-### 4.2 Transcription
+### 4.2 and 4.3 Transcription and image generation
 
-Config: model, engine and device per machine (defaults identical on both); audio preset: a bundled
-clip of LibriSpeech test-clean utterances (LibriVox recordings with verified transcripts, CC BY 4.0,
-attributed in the README), "long" = the clip concatenated to N minutes,
-or a user file with optional reference text; rounds; warm-up.
-
-Sequence per round: ensure the STT model is loaded (`stt/status`, then `stt/load` if needed, because the
-sidecar unloads after five idle minutes); clear the monitor; POST the file to `/v1/audio/transcriptions`
-with `verbose_json` and an explicit `language`; stamp body-sent and response-start; read the monitor row.
-
-Metrics: upload time; processing time (client: response start minus body sent; server: monitor
-`duration_ms`); real-time factor (audio seconds per processing second); model load time; word error rate
-against the reference (normalised text, word-level Levenshtein, implemented in `shared/`); the engine and
-device that actually served.
-
-As built in phase 9:
-
-- Sessions carry a `workload`, `text` or `transcribe`, with the matching config (schema version 6; older
-  files are text). One race runs at a time whatever its workload.
-- Pre-flight per machine: speech-to-text missing, a model or engine loading, an engine the machine lacks,
-  a curated model the engine does not offer, or a model not downloaded for the engine that would serve it
-  are errors. GGUF falling back to transformers, and machines serving different engines, are warnings.
-  Uploaded audio that is gone is an error.
-- Each round: `stt/status` and `stt/load` per machine in parallel before anything is timed, with the load
-  time kept on the run; clear the monitor; round trip; then the multipart POST, streamed so the moment the
-  last byte leaves is stamped. Upload is request to last byte; processing is last byte to response
-  headers; the monitor row gives Unsloth's own processing time. The warm-up sends the first 5 s of the
-  clip.
-- Word error rate is computed after the round, not while other machines are still being timed, because
-  aligning a half-hour transcript takes a noticeable moment.
-- Audio: the bundled clip (`server/assets/`), the clip repeated into one WAV of at least N minutes, or a
-  file uploaded to `POST /api/audio` (up to 256 MB, stored in `data/audio/` by SHA-256).
-
-### 4.3 Image generation
-
-Config: model per machine (same repo and the same `gguf_filename` or quant on both), width, height,
-steps, guidance, seed, `speed_mode` (default off), rounds, prompt preset.
-
-Sequence per round: ensure loaded (`images/status`, else `images/load`, timed); POST `images/generate`
-while polling `generate-progress` at 10 Hz; fetch the image bytes.
-
-Metrics: model load time; time to first step; steps per second from the progress timeline; total wall time;
-decode tail (end minus last step); seconds per image at the chosen batch size; energy per image.
-
-Quality: side by side with identical seeds. Metal and CUDA produce different pixels even with the same
-seed, so this is a sanity check, not a diff.
-
-As built in phase 10:
-
-- Config: repo and GGUF file (the same on every machine), prompt preset or custom prompt, negative
-  prompt, width and height (256 to 2048, multiples of 16), steps (default 9), guidance (default 0), seed
-  (default 42), memory mode (default auto), speed mode (default off), and whether to load the chat model
-  again afterwards (default on). One image per run.
-- Pre-flight: the file is checked on disk through `gguf-variants` (or the local list for a pipeline);
-  missing is an error, uncheckable a warning. The chat model a load will push out is a **note**, a level
-  that informs without needing "race anyway". Different platforms, or different resolved settings when
-  the model is already resident everywhere, are a warning. Speed modes other than off get a note.
-- Each round: `images/status`, and `images/load` only when the resident model, file, memory mode or speed
-  mode differ; then load-progress until ready. The warm-up makes a two-step image at the same size. Then
-  a round trip and `images/generate`, with `generate-progress` read every 100 ms on fresh connections;
-  each reading is placed at the middle of its request. The image is fetched from the gallery after the
-  timing ends and kept in `data/images/<session>/<run>.png`.
-- Metrics: time per image (request to answer), time to first step, steps per second between the first
-  and last step readings, decode and save (answer minus the last step reading), load time, energy per
-  image, and mean power while denoising. A run whose `total_steps` grew was split for memory and is
-  flagged.
-- After the rounds, and after a cancel too, each machine whose chat model was pushed out gets it back
-  through the load manager, with Model Duel's last load settings for it or the ones its status showed.
-  Cancel answers once the rounds stop, without waiting for that reload.
+Removed in phase 28; `docs/phases/phase-09.md` and `docs/phases/phase-10.md` keep the records.
 
 ### 4.4 Telemetry and energy
 
-Poll per section 2.6 during every run and for five seconds before and after as baseline. Derived: peak
-GPU %, peak VRAM, mean power during decode, energy per run (trapezoid integral of power), tokens per joule,
-joules per image, joules per audio minute. Energy is labelled approximate: board power on NVIDIA, GPU rail
-on Apple. As built, the integral skips pairs of samples more than 2 s apart or with a null reading, and a
-run whose power readings cover under half of it gets no energy. On the RTX 3060 the integral came within 2
-to 4 percent of mean power times duration, about 0.14 tokens per joule at 164 W.
+Poll per section 2.6 during every run and for five seconds before and after as baseline. Derived: peak GPU
+%, peak VRAM, mean power during decode, energy per run (trapezoid integral of power), tokens per joule.
+Energy is labelled approximate: board power on NVIDIA, GPU rail on Apple. As built, the integral skips pairs
+of samples more than 2 s apart or with a null reading, and a run whose power readings cover under half of it
+gets no energy. On the RTX 3060 the integral came within 2 to 4 percent of mean power times duration, about
+0.14 tokens per joule at 164 W.
 
 ## 5. Fairness and methodology
 
@@ -618,8 +461,7 @@ to 4 percent of mean power times duration, about 0.14 tokens per joule at 164 W.
 2. `max_tokens` always explicit and printed. It includes thinking tokens on these backends.
 3. Thinking is an explicit switch (`enable_thinking`) plus `reasoning_effort` where the model uses it. Both
    appear in the report.
-4. Warm-up: one short request per machine, discarded. It also opens the keep-alive socket and, for STT,
-   warms the sidecar.
+4. Warm-up: one short request per machine, discarded. It also opens the keep-alive socket.
 5. Rounds: N (default 3). Median plus min, mean and stdev; every raw round kept.
 6. Prefill mode. Warm: same prompt every round, no seed, cache allowed on both. Cold (default): a random
    nonce line is prepended to the user message each round and a fixed seed is sent, so llama.cpp's cache is
@@ -664,8 +506,7 @@ to 4 percent of mean power times duration, about 0.14 tokens per joule at 164 W.
     be cut the same way.
 12. Provenance per session: Unsloth version, llama.cpp version, backend (GGUF or MLX), model id, quant,
     context length, `n_parallel`, speculative decoding method and drafter, KV cache type, GPU memory mode,
-    STT and image engine and device, GPU inventory, the `/api/system` snapshot, the exact request
-    bodies, machine notes.
+    GPU inventory, the `/api/system` snapshot, the exact request bodies, machine notes.
 13. Self-checks: controller event-loop lag sampled during runs, coalesced-read ratio, admission queue state
     from the monitor. Rounds with lag over a threshold are flagged.
 14. Winner gate: a winner is highlighted only when the per-round ranges do not overlap or the median gap
@@ -691,17 +532,13 @@ to 4 percent of mean power times duration, about 0.14 tokens per joule at 164 W.
 
 - Machines: `GET/POST/PUT/DELETE /api/machines`, `POST /api/machines/:id/probe`,
   `GET /api/machines/:id/models`, `GET /api/machines/:id/status`, `POST /api/machines/:id/load`
-  (workload-aware: text, stt, image), `POST /api/machines/:id/unload`,
+  `POST /api/machines/:id/unload`,
   `GET /api/machines/:id/telemetry` (SSE at 2 Hz).
 - Sessions: `POST /api/sessions` with `{workload, config, machineIds[]}` returns the session (409 while
   another runs; one at a time); `GET /api/sessions/:id/stream` (SSE; the first event is a snapshot so a
   page reload resumes); `POST /api/sessions/:id/cancel`; `GET /api/sessions` (summaries, newest first);
   `GET /api/sessions/:id`; `DELETE /api/sessions/:id` (409 while running);
   `GET /api/sessions/:id/export.(json|csv|md)`; `POST /api/sessions/:id/vote`.
-- Transcription (phase 9): `POST /api/audio?name=` takes the raw file and answers `{id, name, bytes,
-  contentType, seconds}`; `GET /api/audio/clip.wav` serves the bundled clip; `GET /api/machines/:id/stt`
-  answers a machine's STT status. `POST /api/preflight` and `POST /api/sessions` take `workload`, which
-  defaults to `text`.
 - Cloud models (phase 14): machines take `cloud: {provider, model}`; `POST /api/cloud/models
   {provider, apiKey?, baseUrl?, machineId?}` answers `{models}` from the provider, with a saved
   participant's key when `apiKey` is empty, or 502 with the provider's refusal in words. A cloud
@@ -718,17 +555,13 @@ to 4 percent of mean power times duration, about 0.14 tokens per joule at 164 W.
   newest race first (section 7.2).
 - `POST /api/machines/:id/reload-slots {slots}` loads the machine's chat model again with that many
   slots and its other settings, through the load manager, and answers 202 with the load job.
-- Images (phase 10): `GET /api/machines/:id/image` answers the image status and the image models on disk
-  with their complete GGUF files; `GET /api/sessions/:id/images/:runId` serves a kept image. Sessions are
-  schema version 7, with `image` on each run and `imageBefore`, `imageAfter` and `restore` in the
-  provenance.
 - SSE messages as built in phase 4: `snapshot {session}`, `delta {round, runs: [{machineId, state,
   reasoning, answer, live}]}` every 50 ms, `run {round, run}` when one machine finishes, and
   `finished {session}`. A snapshot and the deltas after it never repeat text: joining flushes pending
   text to the existing listeners first. The events below arrive with their phases.
 - Planned SSE events: `session.started`, `prepare.progress {machine, phase, fraction}`, `round.started`,
   `run.token {machine, kind: reasoning | content, text, t_ms, coalesced}`,
-  `run.progress {machine, step, total}`, `run.telemetry {machine, sample}`,
+  `run.telemetry {machine, sample}`,
   `run.finished {machine, metrics, serverSide, flags}`, `run.error`, `round.finished`,
   `session.finished {report}`.
 - Forwarding to the browser is batched every 50 ms. Timestamps are taken on arrival before anything else.
@@ -744,20 +577,19 @@ to 4 percent of mean power times duration, about 0.14 tokens per joule at 164 W.
 
 ## 7. UI
 
-Tabs: MACHINES, MODELS, TEXT, TRANSCRIBE, IMAGE, RESULTS. Top bar: preset chips, rounds, START and CANCEL.
-One pane per machine: name, model line, telemetry chips (GPU %, power W, CPU %, RAM, temperature), big live
-numbers (first token, tok/s, elapsed), streamed text with the thinking block (expanded while thinking,
-collapsed once the answer starts), or a progress bar and the image, or the transcript.
-Below the panes: scoreboard sentences with ratios and the confidence gate; race chart (cumulative tokens
-against time, both machines overlaid, reasoning in a lighter shade); comparison table with client and server
-columns; per-round table; telemetry chart overlaying power on token rate; results log (history, reloadable);
-blind-vote control that hides machine names until a vote is cast; export buttons. As built in phase 8: the
-comparison, round and setup tables are shared table models that the page, the CSV and the Markdown all
-render, so the three cannot disagree; each run keeps a token timeline of at most 400 points for the chart;
-the blind vote shows only the answers, sides shuffled per round, records `{round, left, right, choice}` in
-the session, and the tally counts per pair of model-and-quant labels across sessions; charts use uPlot.
-Machine setup screen: cards with base URL, API key, name, notes, a Probe button showing versions, GPU and
-engines, model dropdowns with Load buttons and load progress.
+Tabs: MACHINES, MODELS, TEXT, SUITES, RESULTS. Top bar: preset chips, rounds, START and CANCEL. One pane per
+machine: name, model line, telemetry chips (GPU %, power W, CPU %, RAM, temperature), big live numbers
+(first token, tok/s, elapsed), streamed text with the thinking block (expanded while thinking, collapsed
+once the answer starts). Below the panes: scoreboard sentences with ratios and the confidence gate; race
+chart (cumulative tokens against time, both machines overlaid, reasoning in a lighter shade); comparison
+table with client and server columns; per-round table; telemetry chart overlaying power on token rate;
+results log (history, reloadable); blind-vote control that hides machine names until a vote is cast; export
+buttons. As built in phase 8: the comparison, round and setup tables are shared table models that the page,
+the CSV and the Markdown all render, so the three cannot disagree; each run keeps a token timeline of at
+most 400 points for the chart; the blind vote shows only the answers, sides shuffled per round, records
+`{round, left, right, choice}` in the session, and the tally counts per pair of model-and-quant labels
+across sessions; charts use uPlot. Machine setup screen: cards with base URL, API key, name, notes, a Probe
+button showing versions, GPU and engines, model dropdowns with Load buttons and load progress.
 
 Remembered settings (phase 23). The Load dialog keeps each model's last load settings and quant, and the
 last load's settings for a model never loaded, in the browser's storage (at most 40 models); it opens on
@@ -800,29 +632,26 @@ one graphics card, so it compares pages on one screen and is not a benchmark.
 
 ### 7.1 Result files
 
-Every finished race is also written as a result file in `data/results/`, in a public, versioned format
-meant for sharing (`format: "model-duel-result"`, `formatVersion: 1`), separate from the session file so
-that the app's own storage can change freely. It holds the settings, the machines' hardware, software,
-model state, exact request and setup table, every round and run with a uniform `metrics` map keyed by
-`metricDefinitions`, the workload details, telemetry, token timelines and raw events, the statistics,
-the scoreboard and the votes. Keys and tokens never enter it; machine addresses and notes are left out,
-and local paths and network addresses in messages and settings are replaced. A SHA-256 over the file's
-canonical JSON (sorted keys, no spaces) detects damaged or edited copies; it is not a signature. The
-format, its privacy rules and its versioning are described in `docs/result-format.md`, with a JSON
-Schema generated from the zod definition in `shared/src/result.ts`. Built in phase 13.
+Every finished race is also written as a result file in `data/results/`, in a public, versioned format meant
+for sharing (`format: "model-duel-result"`, `formatVersion: 1`), separate from the session file so that the
+app's own storage can change freely. It holds the settings, the machines' hardware, software, model state,
+exact request and setup table, every round and run with a uniform `metrics` map keyed by
+`metricDefinitions`, the measured details, telemetry, token timelines and raw events, the statistics, the
+scoreboard and the votes. Keys and tokens never enter it; machine addresses and notes are left out, and
+local paths and network addresses in messages and settings are replaced. A SHA-256 over the file's canonical
+JSON (sorted keys, no spaces) detects damaged or edited copies; it is not a signature. The format, its
+privacy rules and its versioning are described in `docs/result-format.md`, with a JSON Schema generated from
+the zod definition in `shared/src/result.ts`. Built in phase 13.
 
 ### 7.2 Results tab
 
-A RESULTS tab lists every machine's run in every finished race, one row each, built by
-`deviceRuns` in `shared/src/runs.ts` from the session's provenance and `sessionStats`, so its
-numbers are the report's medians. A row holds the hardware from the probe taken with the race
-(GPU names and memory added up, platform, RAM, system, versions); the model, quant and engine that
-ran for the workload (the chat model for text, the STT model and engine for transcription, the
-image repo and the quant in its GGUF file name for images); the chat
-model's context, KV cache type, GPU layers, slots, speculative decoding and GPU memory mode; the
-prompt, prompt tokens, prefill, thinking and Max tokens; the workload's other settings in a few
-words; every metric's median and average; the metrics it won in its race; and its state (`done`, `partial`,
-`failed`, `cancelled`, `interrupted`). Unsloth reports the KV cache's type, not its size.
+A RESULTS tab lists every machine's run in every finished race, one row each, built by `deviceRuns` in
+`shared/src/runs.ts` from the session's provenance and `sessionStats`, so its numbers are the report's
+medians. A row holds the hardware from the probe taken with the race (GPU names and memory added up,
+platform, RAM, system, versions); the model, quant and engine that ran; the context, KV cache type, GPU
+layers, slots, speculative decoding and GPU memory mode; the prompt, prompt tokens, prefill, thinking and
+Max tokens; every metric's median and average; the metrics it won in its race; and its state (`done`,
+`partial`, `failed`, `cancelled`, `interrupted`). Unsloth reports the KV cache's type, not its size.
 
 The server builds a race's rows once and keeps them until the race is saved again or deleted. The
 page picks a workload (each has its own metric columns; "all" shows one headline metric), filters
@@ -869,32 +698,29 @@ them side by side; **History** follows one machine, model, quant and engine over
 
 ### 7.3 Sending runs to a results service
 
-Mani plans a public service that collects runs from anyone. Each Results row has a **Send** button
-that sends that run, after a dialog shows the record exactly as it will go; the server builds,
-checks, signs and sends it, and the browser supplies only which run, two options (a display name,
-and whether to include a custom prompt) and the preview's checksum, so nothing but the previewed
-record can leave. The format is `model-duel-run` version 1 (`shared/src/share.ts`, JSON Schema in
-`docs/share-format.schema.json`): race, machine, model and settings as in the Results row, every
-metric with its per-round values, and a submission id stable per sender, race and machine. It
-holds no keys, machine names, addresses, notes, answers, thinking, file names or paths, the OS as
-family and version only, and strings are cleaned of control and direction characters and redacted
-like result files. The envelope adds the SHA-256 of the record's canonical JSON and an Ed25519
-signature over the same bytes, with a key pair made per installation and kept in
-`data/share.json` (mode 600) with the address and optional bearer token. The address must be https
-(http only to loopback, for testing) without credentials; sends time out after 20 seconds, follow
-no redirects, read at most 64 KB of the answer and use only a checked `id`, a `url` on the
-service's host and a short plain-text `message`. `docs/share-api.md` is the contract and the
-security checklist for the service; `test-servers/src/share.ts` is a working reference.
-After phase 21 the service became LLM Bench, a separate project at
-`https://llm-bench.selfhostapps.com`, and at Mani's request the only one: records go to
-`SHARE_SERVICE_ENDPOINT` and nowhere else, the settings hold just its token, and a token an earlier
-version saved for another service is dropped. LLM Bench needs the token, so Model Duel refuses to
-send without one, and it shows runs without names, so records always carry a null display name.
-Since v2.22 only runs with a standard prompt can be sent (`standardPrompt` in `shared/src/share.ts`):
-a text preset, an image preset with no negative prompt, or the bundled LibriSpeech clip, alone or
-repeated. `settings.prompt` names it and `settings.promptText` carries its public text (null for the
-8K and 32K presets and audio); `POST /api/share/send` answers 409 `not_standard` for anything else,
-and the preview says why. The "include my prompt" option is gone.
+Mani plans a public service that collects runs from anyone. Each Results row has a **Send** button that
+sends that run, after a dialog shows the record exactly as it will go; the server builds, checks, signs and
+sends it, and the browser supplies only which run, two options (a display name, and whether to include a
+custom prompt) and the preview's checksum, so nothing but the previewed record can leave. The format is
+`model-duel-run` version 1 (`shared/src/share.ts`, JSON Schema in `docs/share-format.schema.json`): race,
+machine, model and settings as in the Results row, every metric with its per-round values, and a submission
+id stable per sender, race and machine. It holds no keys, machine names, addresses, notes, answers,
+thinking, file names or paths, the OS as family and version only, and strings are cleaned of control and
+direction characters and redacted like result files. The envelope adds the SHA-256 of the record's canonical
+JSON and an Ed25519 signature over the same bytes, with a key pair made per installation and kept in
+`data/share.json` (mode 600) with the address and optional bearer token. The address must be https (http
+only to loopback, for testing) without credentials; sends time out after 20 seconds, follow no redirects,
+read at most 64 KB of the answer and use only a checked `id`, a `url` on the service's host and a short
+plain-text `message`. `docs/share-api.md` is the contract and the security checklist for the service;
+`test-servers/src/share.ts` is a working reference. After phase 21 the service became LLM Bench, a separate
+project at `https://llm-bench.selfhostapps.com`, and at Mani's request the only one: records go to
+`SHARE_SERVICE_ENDPOINT` and nowhere else, the settings hold just its token, and a token an earlier version
+saved for another service is dropped. LLM Bench needs the token, so Model Duel refuses to send without one,
+and it shows runs without names, so records always carry a null display name. Since v2.22 only runs with a
+standard prompt can be sent (`standardPrompt` in `shared/src/share.ts`): a text preset. `settings.prompt`
+names it and `settings.promptText` carries its public text (null for the 8K and 32K presets); `POST
+/api/share/send` answers 409 `not_standard` for anything else, and the preview says why. The "include my
+prompt" option is gone.
 
 16. Standard conditions (phase 25, `shared/src/standard.ts`, version 1). A standard test is a
     standard prompt with: the Max tokens of `SUGGESTED_MAX_TOKENS` for its thinking setting, the
@@ -926,8 +752,8 @@ and the preview says why. The "include my prompt" option is gone.
     is a setting of the test, as thinking is (Mani's choice, 2026-12-20, since a q4_0 cache is
     how his 27B models fit): `kvCacheSetting(status)` (null for unset or f16) goes beside the
     verdict in result files (`standard.kvCache`), the race note names a quantized one, History
-    has `sameKvCache` (on by default, `kvCacheKey` folds f16 into the default), and a suite score
-    is `comparable` only with one KV cache over its races (`SuiteScoreRow.kvCache`).
+    has `sameKvCache` (on by default, `kvCacheKey` folds f16 into the default), and a scorecard
+    is `comparable` only with one KV cache over its races (`ScorecardRow.kvCache`).
 
 17. Graded packs (phase 27, `shared/src/packs.ts`, `server/src/packs.ts`, `server/src/grader.ts`).
     `humaneval` (164 problems) and `humaneval-quick` (`HUMANEVAL_QUICK`, every fourth from 0, 41)
@@ -951,12 +777,37 @@ and the preview says why. The "include my prompt" option is gone.
     of suites without a pack, and out of LLM Bench records. `packSummary` gives pass@1 with a
     Wilson interval per machine and the paired split. LLM Bench is not sent pack races.
 
+18. Skill packs and the scorecard (phase 28). A pack is a list of `PackItem` (`server/src/packs.ts`):
+    id, prompt, `AnswerKey` and a reference reply. Keys are `code` (hidden tests in the sandbox),
+    `answer` (`finalAnswer` reads the last `ANSWER:` line, `answerMatches` forgives units and
+    separators), `rules` (`brokenRules`) and `verdict` (`parseVerdict`, `findingProblem`). The
+    Scorecard's five skills are `CORE_PACKS`: `reasoning` 40, `instructions` 30, `code-hard` 20, `security` 30,
+    `recall` 20. Their content is in `server/src/presets/packs`; reasoning and recall are generated
+    from fixed seeds. `presets-frozen.test.ts` holds a hash of every prompt and key, and
+    `pack-keys.test.ts` runs every reference reply through the real grader. A pack round has no
+    nonce line, and `roundFlags` flags its cache use only above half of the prompt, since a pack's
+    problems share their first words. The `code` preset is graded too (`CODE_TASK`), with a
+    stand-in `pytest` in the sandbox, where an answer now runs as a module named `answer`, so its
+    `__main__` block does not run. `STANDARD_VERSION` 3 adds `standardSampling`: temperature 0 for
+    packs without thinking.
+
+19. Twelve more skills (phase 29), 20 problems each: `maths`, `physics`, `intuition`, `science`,
+    `patterns`, `tricks`, `spatial`, `planning`, `honesty`, `tools`, `bugfix`, `languages`. `SKILLS`
+    lists all 17, and the Deep suites race them all. New keys: `measure` (`measureMatches`, 2
+    percent, the unit optional but never another), `plan` (`planProblem` carries the plan out;
+    `shortestPlan` finds the reference and the limit) and `call` (`finalCall`, `callProblem`). An
+    `answer` key may `accept` other wordings, and `honesty` grades carry the mistakes `made-up` and
+    `held-back`. A pattern puzzle is kept only if every rule or pair of rules that fits its
+    examples gives the same answer. Every `bugfix` problem is right code with one replaced piece,
+    and a test proves the hidden tests fail it.
+
 ### 7.4 Benchmark suites
 
 Since phase 25 a suite request has `standardMaxTokens` (false in earlier files): with it, each race
 takes `suggestedMaxTokens(preset, thinking)` and `maxTokens` is not an axis, so a suite is prompts
 by thinking settings; without it, at least one Max tokens value is needed, as before. The page
-starts with it on. `STANDARD_SUITES` (Quick, Speed, Coding, Full) are sets of prompts and thinking
+starts with it on. `STANDARD_SUITES` (Scorecard and Deep, each also with thinking, Speed, HumanEval, Coding
+tasks; other sets before 3.0) are sets of prompts and thinking
 settings that fill the form at the standard conditions; they are not stored, and a suite started
 from one is an ordinary suite. `suiteIndex(suite)` sums a finished suite of two or more machines
 up: for each headline metric with a better direction, each race where every machine has a number
@@ -965,15 +816,25 @@ lower-is-better metric), and the index is the geometric mean of a machine's rati
 geometric mean is the only mean of normalised numbers whose ranking does not depend on the
 reference machine, which is why SPEC uses it. `suiteIndexCsv` exports it.
 
-The index moves when a machine joins or leaves, so since phase 26 `suiteScore(suite)` sums each
-machine up on its own: per headline metric, the geometric mean of the machine's numbers above zero
-over the races, in the metric's unit, with the races counted and whether they were the servers'
-numbers, Model Duel's or both. A row `comparable` holds when `standardSuiteOf(settings)` names a
-standard suite (the same prompts and thinking settings as one of `STANDARD_SUITES` in any order,
-`standardMaxTokens`, latency, cold prefill, a warm-up, at least 3 rounds, medians), every race
-finished for the machine, and every race's `standardDiff` for it is empty; `why` lists what fails.
-`SuiteMachineResult.standardDiff` is saved from now on (absent before, which counts as unknown).
-`SuiteSummary.standard` is the standard suite's label. `suiteScoreCsv` exports the score.
+The index moves when a machine joins or leaves, so `scorecards(suite)` (`shared/src/scorecard.ts`,
+since phase 28, in place of phase 26's `suiteScore`, which averaged unlike prompts per metric)
+scores each machine on its own, once per thinking setting. Quality is the mean of the skills' pass
+rates, with a 95% margin from the skills' variances (each with two passes and two failures added,
+so 20 of 20 is not taken for certain). Speed is `100 * sqrt(write / 30 * read / 500)`, where `write`
+is the geometric mean of decode speed over `fixed-length`, `speed-4k` and `speed-16k`, and `read`
+that of 4,000 and 16,000 over their time to first token. The reference numbers are fixed for good:
+changing them would move every past score. They are not blended into one score; `perMinute` and
+`perWattHour` (right answers over time and energy) join them with a unit. The quality verdict is
+`mcnemarP` over all shared problems, the speed verdict the noise gate's 10 percent.
+`SuiteMachineResult` keeps, since 3.0, `graded` (`answers` as a string of 1, 0 and -, `ms`,
+`joules`), `model`, `quant` and `standardVersion`, so a scorecard needs only the suite's file.
+A row is `comparable` when `standardSuiteOf(settings)` names a standard suite (the same prompts and
+thinking settings as one of `STANDARD_SUITES` in any order, `standardMaxTokens`, latency, cold
+prefill, a warm-up, at least 3 rounds, medians), every race finished for the machine, was graded
+whole and had an empty `standardDiff` under the current `STANDARD_VERSION`, and the model and KV
+cache stayed the same; `why` lists what fails. `SuiteSummary.board` holds the comparable rows, and
+`board()` sorts those of every suite for the Suites tab. A pass rate is left out of the index, since
+0 has no ratio.
 
 
 A suite queues a matrix of text races and runs them unattended, one after another. Its axes are
@@ -1035,21 +896,16 @@ each race has its own stream on the Text tab.
 
 ## 8. Timing discipline
 
-Phase 25 sweep, what changed here and in section 3. A file write that fails removes its temporary
-file. A model load checks again for a load or a race after reading the model list, and LM Studio
-and Ollama loads count as loads for a race about to start. Deleting a race waits for a vote or a
-change of statistic still being saved. A machine cannot be deleted while a race or a load uses it
-(409 `busy`). Stopping the app no longer waits for a chat model being loaded back after an image
-race: the reload goes on at the machine and is recorded as skipped. An event stream whose reader
-stopped reading is closed at 16 MB unsent (`STREAM_BACKLOG_BYTES`); signing out ends the open
-streams; the page opens the telemetry stream again after an answer that was not a stream. Result
-files for earlier races go on after one that cannot be read. Public result files redact the
-non-token raw events, home folders with spaces, more providers' keys and bearer tokens. Word
-error rate keeps the letters of every script and compares Chinese, Japanese and Thai sign by
-sign. Known and left: decode speed assumes one token per chunk, so a server that batches tokens
-reads fast unless it reports its own speed; the live Total on the Transcribe and Image panes uses
-the server's clock, so a browser on another computer with a different clock shows it off until the
-run ends; the Results index and a running race's export read large files on the event loop.
+Phase 25 sweep, what changed here and in section 3. A file write that fails removes its temporary file. A
+model load checks again for a load or a race after reading the model list, and LM Studio and Ollama loads
+count as loads for a race about to start. Deleting a race waits for a vote or a change of statistic still
+being saved. A machine cannot be deleted while a race or a load uses it (409 `busy`). An event stream whose
+reader stopped reading is closed at 16 MB unsent (`STREAM_BACKLOG_BYTES`); signing out ends the open
+streams; the page opens the telemetry stream again after an answer that was not a stream. Result files for
+earlier races go on after one that cannot be read. Public result files redact the non-token raw events, home
+folders with spaces, more providers' keys and bearer tokens. Known and left: decode speed assumes one token
+per chunk, so a server that batches tokens reads fast unless it reports its own speed; the Results index and
+a running race's export read large files on the event loop.
 
 
 `performance.now()` only. Stamp first in the data handler, then parse. Parse SSE events, not raw reads, and
@@ -1070,44 +926,38 @@ under 4 MB. Writing missing result files at startup waits while a race runs, and
 races. Large JSON answers are gzipped on the thread pool. Telemetry is attached after every round
 and saved with it, so the three-hour sample buffer no longer limits a race, and a crash keeps the
 readings of saved rounds. Shutdown (SIGTERM) stops the suite, cancels and saves the races in
-Fastify's `preClose`, ends the live streams, skips reloading a chat model after an image race, and
+Fastify's `preClose`, ends the live streams, and
 exits after 20 seconds at the latest; Compose allows 30.
 
 ## 9. Test servers
 
-`test-servers/` holds stand-ins that only the automated tests start; they are never built, shipped
-or started by the app, and there is no demo mode (phase 21). The stand-in Unsloth implements the routes in section 2 with configurable startup delay, per-token latency, jitter, a
-reasoning phase of N tokens, usage and timings in the final chunk, `context_truncated` injection, stalls,
-dropped connections, in-band error frames, tool frames, keep-alive comments, thinking sent as answer text,
-monitor rows and cancel by id, STT with per-engine availability by profile (no whisper.cpp on the Mac
-profile), loads that refuse models not on disk, idle unload, a processing delay per audio second by
-profile and engine, and transcripts with deterministic word errors, image loads that answer at once and finish in the
-background, the chat and image hand-off, step progress that follows Unsloth's phases, a failing load,
-a PNG per seed, and request slots with a first-in, first-out admission queue and a slowdown per
-busy slot, image progress at a fixed steps per second, and telemetry that ramps during
-runs. It can also replay recorded fixtures with their original timing. `test-servers/src/cloud.ts` is a
-stand-in OpenAI, Anthropic or Gemini API: model lists with models to leave out, streaming in each
-provider's events, usage, key checks, and each provider's error body on demand. `e2e/serve.ts` starts
-them for the browser tests. The smoke tests in `smoke/` check a real install and use none of them.
+`test-servers/` holds stand-ins that only the automated tests start; they are never built, shipped or
+started by the app, and there is no demo mode (phase 21). The stand-in Unsloth implements the routes in
+section 2 with configurable startup delay, per-token latency, jitter, a reasoning phase of N tokens, usage
+and timings in the final chunk, `context_truncated` injection, stalls, dropped connections, in-band error
+frames, tool frames, keep-alive comments, thinking sent as answer text, monitor rows and cancel by id, loads
+that refuse models not on disk, request slots with a first-in, first-out admission queue and a slowdown per
+busy slot, and telemetry that ramps during runs. It can also replay recorded fixtures with their original
+timing. `test-servers/src/cloud.ts` is a stand-in OpenAI, Anthropic or Gemini API: model lists with models
+to leave out, streaming in each provider's events, usage, key checks, and each provider's error body on
+demand. `e2e/serve.ts` starts them for the browser tests. The smoke tests in `smoke/` check a real install
+and use none of them.
 
 ## 10. Recorder
 
 `npm run record -- --machine <name> --effort low` saves the raw stream with the arrival time of every
 network read, the request body, the metrics and the monitor row into `fixtures/streams/`, without the key.
 It builds the test fixtures and is the first thing to run against a new Unsloth version. Phase 3 records
-text with a custom prompt; `--workload` and `--preset` arrive with those workloads and presets, and
-telemetry samples with phase 7.
+text with a custom prompt.
 
 ## 11. Tests and acceptance
 
 - Unit: SSE parser fuzzed by splitting fixtures at every byte offset, including inside multibyte
   characters; adapter on fixtures (GGUF, MLX, thinking, `context_truncated`, tool frame ignored); metric
-  math with an injected clock; WER; aggregation; CSV and Markdown export equal the table.
-- Integration on two mocks: one side timing out, cancel mid-stream, reload mid-session resumes, arbiter
-  eviction handled (image load after text).
+  math with an injected clock; aggregation; CSV and Markdown export equal the table.
+- Integration on two mocks: one side timing out, cancel mid-stream, reload mid-session resumes.
 - Acceptance on the real machines: probe passes; a text session with a thinking model shows the thinking
-  block and a report with client and server columns; a transcription session shows WER; an image session
-  shows both images and the step timeline.
+  block and a report with client and server columns.
 
 ## 12. Phases
 
@@ -1119,27 +969,20 @@ testable app.
 1. Which models exactly, and are the same GGUF quant files present on both machines? On a Mac, GGUF
    (llama.cpp on Metal) and MLX give different numbers and different cache behaviour; pick one backend for
    the comparison.
-2. Is whisper-server built on each machine (`scripts/build_whisper_cpp.sh`)? Without it, Mac
-   transcription runs the slow transformers path. The RTX machine: yes, its `gguf` engine is available and has
-   `large-v3-turbo` downloaded (read 2026-09-25). The Lenovo and the Mac: not yet read.
-3. Which image model? The same repo and quant must exist on both machines. Is `speed_mode: off` acceptable
-   as the baseline? The RTX machine has FLUX.2-klein-9B Q4_K_M and Qwen-Image-2.1 Q8_0 and
-   Q4_K_M as GGUF, plus the unsloth FLUX.2-klein-9B and Qwen-Image-2.1-FP8 pipelines (read 2026-09-25).
-   Model Duel defaults to speed mode off.
-4. Bundled public-domain audio and text, or your own files with a reference transcript?
+2 to 4. About speech and image models, removed in phase 28.
 5. Unsloth version on each machine (About screen), so the probe result can be checked against it.
 
 ## 14. Non-goals
 
 No user accounts or roles (one optional password for the whole app, phase 21), no multi-user, no servers besides Unsloth Studio and LM Studio (section 2.8), no
 cloud models except as text references (section 2.7), no
-video encode benchmark (built in phase 12, removed in phase 19), no model downloads, no training, no
+video encode benchmark (built in phase 12, removed in phase 19), no transcription or image generation
+(built in phases 9 and 10, removed in phase 28), no model downloads, no training, no
 i18n.
 
 ## 15. Definition of done
 
 `npm install && npm run dev` serves the app. Add two machines with URL and key; the probe is green; load a
 model on each; run a text session with a thinking model; watch both streams with thinking blocks and
-telemetry; get the report with client and server columns, scoreboard, race chart and exports. The same for
-transcription and image sessions. The README covers Unsloth setup: LAN access, API key, whisper-server,
-placing the same models on both machines.
+telemetry; get the report with client and server columns, scoreboard, race chart and exports. The README
+covers Unsloth setup: LAN access, API key, placing the same models on both machines.

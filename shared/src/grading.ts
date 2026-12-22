@@ -1,4 +1,14 @@
-import { isPack, mcnemarP, passInterval, type GradeStatus, type PackId } from './packs';
+import {
+  GRADE_STATUSES,
+  isPack,
+  PACK_MISTAKES,
+  mcnemarP,
+  passInterval,
+  REVIEW_MISTAKES,
+  type GradeStatus,
+  type PackId,
+  type ReviewMistake,
+} from './packs';
 import type { SessionView } from './session';
 import { runsOf } from './stats';
 
@@ -14,6 +24,8 @@ export interface PackMachineSummary {
   interval: { low: number; high: number } | null;
   /** Answers by outcome. */
   counts: Record<GradeStatus, number>;
+  /** For a security review or an honesty test, its wrong answers by kind of mistake; null for another pack. */
+  mistakes: Record<ReviewMistake, number> | null;
 }
 
 /** Two machines' answers set side by side, problem by problem. */
@@ -37,20 +49,11 @@ export interface PackSummary {
   pair: PackPair | null;
 }
 
-const STATUSES: readonly GradeStatus[] = [
-  'pass',
-  'fail',
-  'error',
-  'timeout',
-  'no-code',
-  'unavailable',
-];
-
 const problems = (n: number) => `${n} ${n === 1 ? 'problem' : 'problems'}`;
 
 /** How each machine did on a graded pack's race; null for any other race. */
 export function packSummary(session: SessionView): PackSummary | null {
-  if (session.workload !== 'text' || !isPack(session.config.preset)) return null;
+  if (!isPack(session.config.preset)) return null;
   const pack = session.config.preset;
   const passes = session.machines.map((machine) =>
     runsOf(session, machine.id).map((run) =>
@@ -58,8 +61,18 @@ export function packSummary(session: SessionView): PackSummary | null {
     ),
   );
   const machines = session.machines.map((machine, m): PackMachineSummary => {
-    const counts = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<GradeStatus, number>;
+    const counts = Object.fromEntries(GRADE_STATUSES.map((s) => [s, 0])) as Record<
+      GradeStatus,
+      number
+    >;
     for (const run of runsOf(session, machine.id)) if (run.grade) counts[run.grade.status] += 1;
+    const mistakes = Object.fromEntries(REVIEW_MISTAKES.map((k) => [k, 0])) as Record<
+      ReviewMistake,
+      number
+    >;
+    for (const run of runsOf(session, machine.id)) {
+      if (run.grade?.mistake) mistakes[run.grade.mistake] += 1;
+    }
     const values = (passes[m] ?? []).filter((v): v is 0 | 1 => v !== null);
     const passed = values.filter((v) => v === 1).length;
     return {
@@ -69,6 +82,7 @@ export function packSummary(session: SessionView): PackSummary | null {
       passRate: values.length === 0 ? null : (passed / values.length) * 100,
       interval: passInterval(passed, values.length),
       counts,
+      mistakes: PACK_MISTAKES[pack] ? mistakes : null,
     };
   });
   const ranked = machines

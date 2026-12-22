@@ -28,7 +28,7 @@ const SOURCE_WORDS: Record<HistorySource, string> = {
 /** Room for one date under the chart. */
 const DATE_WIDTH = 92;
 
-const raceHref = (run: DeviceRun) => `#/${run.workload}/${run.sessionId}`;
+const raceHref = (run: DeviceRun) => `#/text/${run.sessionId}`;
 
 /**
  * One headline number over the races, one point per run, evenly spaced in race order: a filled

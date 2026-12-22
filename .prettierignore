@@ -1,8 +1,7 @@
 node_modules
 **/dist
 data
-e2e/.data
-e2e/.data-auth
+e2e/.data*
 e2e/playwright-report
 coverage
 fixtures

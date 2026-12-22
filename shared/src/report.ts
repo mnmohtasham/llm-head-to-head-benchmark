@@ -10,11 +10,8 @@ import {
 import { formatMsValue, formatSeconds, formatValue } from './format';
 import { CLOUD_INFO } from './cloud';
 import { serverName } from './engines';
-import { imagePrompt } from './images';
 import { PRESETS } from './presets';
-import { LIBRISPEECH_CLIP } from './transcribe';
 import {
-  audioLabel,
   backendLabel,
   speculativeOn,
   type MachineProvenance,
@@ -161,25 +158,6 @@ const ROUND_CELLS = {
       ];
     },
   },
-  transcribe: {
-    names: ['processing (ms)', 'real-time factor', 'word error rate (%)'],
-    cells: (run: RoundView['runs'][number] | undefined): TableCell[] => {
-      const done = run?.state === 'done';
-      const t = done ? (run?.transcription ?? null) : null;
-      const state = !run ? 'n/a' : run.state === 'queued' ? 'waiting' : run.state;
-      const wer = t?.wer ? t.wer.wer * 100 : null;
-      return [
-        done
-          ? { value: t?.processingMs ?? null, text: formatMsValue(t?.processingMs ?? null) }
-          : { value: state, text: state },
-        {
-          value: t?.rtf ?? null,
-          text: done ? `${formatValue(t?.rtf ?? null, '×')} real time` : '',
-        },
-        { value: wer, text: wer === null ? '' : `WER ${formatValue(wer, '%')}` },
-      ];
-    },
-  },
   throughput: {
     names: ['aggregate (tok/s)', 'median first token (ms)', 'requests done'],
     cells: (run: RoundView['runs'][number] | undefined): TableCell[] => {
@@ -199,30 +177,6 @@ const ROUND_CELLS = {
             t?.ttftMedianMs === null || !t ? '' : `first token ${formatMsValue(t.ttftMedianMs)}`,
         },
         { value: t ? done : null, text: t ? `${done} of ${t.concurrency} done` : '' },
-      ];
-    },
-  },
-  image: {
-    names: ['time (ms)', 'speed (steps/s)', 'first step (ms)'],
-    cells: (run: RoundView['runs'][number] | undefined): TableCell[] => {
-      const done = run?.state === 'done';
-      const image = done ? (run?.image ?? null) : null;
-      const state = !run ? 'n/a' : run.state === 'queued' ? 'waiting' : run.state;
-      return [
-        done
-          ? { value: image?.totalMs ?? null, text: formatMsValue(image?.totalMs ?? null) }
-          : { value: state, text: state },
-        {
-          value: image?.stepsPerSec ?? null,
-          text: done ? formatValue(image?.stepsPerSec ?? null, 'steps/s') : '',
-        },
-        {
-          value: image?.firstStepMs ?? null,
-          text:
-            image?.firstStepMs === null || !image
-              ? ''
-              : `first step ${formatMsValue(image.firstStepMs)}`,
-        },
       ];
     },
   },
@@ -465,137 +419,15 @@ const SETUP: readonly SetupSpec[] = [
   },
 ];
 
-/** Speech-to-text setup: what was asked for, and what actually served. */
-const STT_SETUP: readonly SetupSpec[] = [
-  {
-    key: 'stt-model',
-    label: 'Model',
-    matters: true,
-    pick: (p, s) =>
-      text(p.sttAfter?.loadedModel ?? (s.workload === 'transcribe' ? s.config.model : null)),
-  },
-  {
-    key: 'stt-engine',
-    label: 'Engine that served',
-    matters: true,
-    pick: (p) => text(p.sttAfter?.loadedEngine),
-  },
-  {
-    key: 'stt-device',
-    label: 'Device that served',
-    matters: true,
-    pick: (p) => text(p.sttAfter?.device),
-  },
-  {
-    key: 'whisper-cpp',
-    label: 'whisper.cpp (gguf engine)',
-    matters: false,
-    pick: (p) =>
-      p.sttBefore ? (p.sttBefore.engines.gguf.available ? 'available' : 'not built') : 'n/a',
-  },
-  ...SETUP.filter((spec) =>
-    ['unsloth', 'llama', 'gpu', 'os', 'ram', 'notes', 'address'].includes(spec.key),
-  ),
-];
-
-const image = (p: MachineProvenance) => p.imageAfter;
-
-/** Image setup: what was asked for, and the settings Unsloth resolved to. */
-const IMAGE_SETUP: readonly SetupSpec[] = [
-  {
-    key: 'image-model',
-    label: 'Model',
-    matters: true,
-    pick: (p, s) => text(image(p)?.repoId ?? (s.workload === 'image' ? s.config.model : null)),
-  },
-  {
-    key: 'image-file',
-    label: 'File',
-    matters: true,
-    pick: (p, s) =>
-      text(
-        image(p)?.ggufFilename?.split('/').pop() ??
-          (s.workload === 'image' ? (s.config.ggufFilename ?? 'diffusers pipeline') : null),
-      ),
-  },
-  { key: 'image-engine', label: 'Engine', matters: true, pick: (p) => text(image(p)?.engine) },
-  {
-    key: 'image-fallback',
-    label: 'Why this engine',
-    matters: false,
-    pick: (p) =>
-      text(image(p)?.fallbackReason ?? (image(p)?.engine === 'sd_cpp' ? 'native sd.cpp' : null)),
-  },
-  { key: 'image-device', label: 'Device', matters: true, pick: (p) => text(image(p)?.device) },
-  { key: 'image-dtype', label: 'Precision', matters: true, pick: (p) => text(image(p)?.dtype) },
-  {
-    key: 'image-speed',
-    label: 'Speed mode that ran',
-    matters: true,
-    pick: (p) => {
-      const s = image(p);
-      if (!s) return 'n/a';
-      const optims = s.speedOptims.length > 0 ? ` (${s.speedOptims.join(', ')})` : '';
-      return `${text(s.speedMode)}${optims}`;
-    },
-  },
-  {
-    key: 'image-quant',
-    label: 'Transformer quantisation',
-    matters: true,
-    pick: (p) => (image(p) ? (image(p)?.transformerQuant ?? 'none, as stored') : 'n/a'),
-  },
-  {
-    key: 'image-te-quant',
-    label: 'Text encoder quantisation',
-    matters: true,
-    pick: (p) => (image(p) ? (image(p)?.textEncoderQuant ?? 'none') : 'n/a'),
-  },
-  {
-    key: 'image-offload',
-    label: 'Memory mode and offload',
-    matters: true,
-    pick: (p) =>
-      image(p) ? `${text(image(p)?.memoryMode)}, offload ${text(image(p)?.offloadPolicy)}` : 'n/a',
-  },
-  {
-    key: 'image-attention',
-    label: 'Attention',
-    matters: false,
-    pick: (p) => (image(p) ? (image(p)?.attentionBackend ?? 'default') : 'n/a'),
-  },
-  {
-    key: 'image-restore',
-    label: 'Chat model afterwards',
-    matters: false,
-    pick: (p) => {
-      const r = p.restore;
-      if (!r) return p.statusBefore?.activeModel ? 'left unloaded' : 'none was loaded';
-      return r.state === 'loaded'
-        ? `${r.model} loaded again`
-        : r.state === 'failed'
-          ? `reload failed: ${r.error ?? 'unknown'}`
-          : `${r.model} left unloaded`;
-    },
-  },
-  ...SETUP.filter((spec) => ['unsloth', 'gpu', 'os', 'ram', 'notes', 'address'].includes(spec.key)),
-];
-
 /** What each machine ran, from the snapshot taken with the race. */
 export function setupTable(session: SessionView): TableModel {
   const provenance = session.machines.map(
     (machine) => session.provenance.find((p) => p.machineId === machine.id) ?? null,
   );
-  const specs =
-    session.workload === 'transcribe'
-      ? STT_SETUP
-      : session.workload === 'image'
-        ? IMAGE_SETUP
-        : SETUP;
   return {
     title: 'Setup',
     columns: ['Setting', ...session.machines.map((m) => m.name)],
-    rows: specs.map((spec) => {
+    rows: SETUP.map((spec) => {
       const values = provenance.map((p, i) => (p ? spec.pick(p, session, i) : 'n/a'));
       return {
         key: spec.key,
@@ -636,13 +468,6 @@ const HEADLINES: Record<string, { noun: string; win: (winner: string, ratio: str
       noun: 'Tests passed',
       win: (w) => `${w} solves more problems, a gap the paired test says is not chance`,
     },
-    rtf: { noun: 'Transcription speed', win: (w, r) => `${w} transcribes ${r}× faster` },
-    wer: { noun: 'Accuracy', win: (w, r) => `${w} makes ${r}× fewer word errors` },
-    joulesPerMinute: {
-      noun: 'Energy per audio minute',
-      win: (w, r) => `${w} uses ${r}× less energy per audio minute`,
-    },
-    imageTime: { noun: 'Time per image', win: (w, r) => `${w} makes an image ${r}× faster` },
     aggregate: {
       noun: 'Aggregate output speed',
       win: (w, r) => `${w} delivers ${r}× more tokens per second in total`,
@@ -650,14 +475,6 @@ const HEADLINES: Record<string, { noun: string; win: (winner: string, ratio: str
     ttftMedian: {
       noun: 'Time to first token under load',
       win: (w, r) => `${w} reaches the first token ${r}× sooner under load`,
-    },
-    stepsPerSec: {
-      noun: 'Denoising speed',
-      win: (w, r) => `${w} runs ${r}× more denoising steps per second`,
-    },
-    energyPerImage: {
-      noun: 'Energy per image',
-      win: (w, r) => `${w} uses ${r}× less energy per image`,
     },
   };
 
@@ -829,48 +646,21 @@ export function toMarkdown(session: SessionView): string {
   );
   lines.push('## Rounds', '', mdRounds(session), '');
   lines.push('## Setup', '', mdTable(setupTable(session), false), '');
-  if (session.workload === 'text') {
-    const cfg = session.config;
-    const preset = PRESETS.find((p) => p.id === cfg.preset)?.label ?? cfg.preset;
-    const sampling = cfg.sampling;
+  const cfg = session.config;
+  const preset = PRESETS.find((p) => p.id === cfg.preset)?.label ?? cfg.preset;
+  const sampling = cfg.sampling;
+  lines.push(
+    '## Settings',
+    '',
+    `- Prompt: ${preset}, ${cfg.prompt.split(/\s+/).filter(Boolean).length.toLocaleString('en-US')} words, starting "${mdText(cfg.prompt.slice(0, 160))}${cfg.prompt.length > 160 ? '…' : ''}"`,
+    `- Max tokens ${cfg.maxTokens}, thinking ${cfg.thinking ? 'on' : 'off'}${cfg.reasoningEffort ? `, effort ${cfg.reasoningEffort}` : ''}`,
+    `- ${cfg.prefill === 'cold' ? 'Cold' : 'Warm'} prefill: ${cfg.prefill === 'cold' ? "a fresh line started each round's prompt and the seed was sent, so no cached prompt helped" : 'the same prompt every round without a seed, so later rounds could reuse the cache'}`,
+    `- Sampling: temperature ${sampling.temperature}, top-p ${sampling.topP}, top-k ${sampling.topK}, min-p ${sampling.minP}, repetition penalty ${sampling.repetitionPenalty}${cfg.prefill === 'cold' ? `, seed ${sampling.seed}` : ''}`,
+  );
+  if (cfg.mode === 'throughput') {
     lines.push(
-      '## Settings',
-      '',
-      `- Prompt: ${preset}, ${cfg.prompt.split(/\s+/).filter(Boolean).length.toLocaleString('en-US')} words, starting "${mdText(cfg.prompt.slice(0, 160))}${cfg.prompt.length > 160 ? '…' : ''}"`,
-      `- Max tokens ${cfg.maxTokens}, thinking ${cfg.thinking ? 'on' : 'off'}${cfg.reasoningEffort ? `, effort ${cfg.reasoningEffort}` : ''}`,
-      `- ${cfg.prefill === 'cold' ? 'Cold' : 'Warm'} prefill: ${cfg.prefill === 'cold' ? "a fresh line started each round's prompt and the seed was sent, so no cached prompt helped" : 'the same prompt every round without a seed, so later rounds could reuse the cache'}`,
-      `- Sampling: temperature ${sampling.temperature}, top-p ${sampling.topP}, top-k ${sampling.topK}, min-p ${sampling.minP}, repetition penalty ${sampling.repetitionPenalty}${cfg.prefill === 'cold' ? `, seed ${sampling.seed}` : ''}`,
+      `- Throughput: ${cfg.concurrency} identical requests sent at once to each machine every round. The aggregate speed is every finished request's output tokens over the time from the first sent to the last done, so it includes each request's prompt processing and any wait for a slot.`,
     );
-    if (cfg.mode === 'throughput') {
-      lines.push(
-        `- Throughput: ${cfg.concurrency} identical requests sent at once to each machine every round. The aggregate speed is every finished request's output tokens over the time from the first sent to the last done, so it includes each request's prompt processing and any wait for a slot.`,
-      );
-    }
-  } else if (session.workload === 'image') {
-    const cfg = session.config;
-    const prompt = imagePrompt(cfg);
-    lines.push(
-      '## Settings',
-      '',
-      `- Prompt: "${mdText(prompt)}"${cfg.negativePrompt ? `, negative "${mdText(cfg.negativePrompt)}"` : ''}`,
-      `- Model ${mdText(cfg.model)}${cfg.ggufFilename ? `, file ${mdText(cfg.ggufFilename)}` : ', diffusers pipeline'}`,
-      `- ${cfg.width}×${cfg.height}, ${cfg.steps} steps, guidance ${cfg.guidance}, seed ${cfg.seed}, one image per run`,
-      `- Memory mode ${cfg.memoryMode}, speed mode ${cfg.speedMode} asked for${cfg.speedMode === 'off' ? ', the bit-identical baseline' : ''}`,
-      '- Step times come from polling Unsloth ten times a second, so they are good to about 100 ms. The decode time runs from the last step to the answer and includes saving the image.',
-      '- The same seed gives different pixels on Apple Silicon and on CUDA, so the images are a sanity check, not a comparison.',
-    );
-  } else {
-    const cfg = session.config;
-    lines.push(
-      '## Settings',
-      '',
-      `- Audio: ${mdText(audioLabel(cfg))}`,
-      `- Model ${mdText(cfg.model)}, engine ${cfg.engine} asked for, device ${cfg.device}, language ${mdText(cfg.language)}`,
-      '- Processing time runs from the last byte of the file sent to the first byte of the answer; Unsloth measures its own from the end of the upload.',
-      '- Real-time factor is audio seconds per processing second: 20× transcribes a minute in three seconds.',
-      '- Word error rate compares lower-cased words with punctuation removed and numbers spelled out.',
-    );
-    if (cfg.audio.kind !== 'upload') lines.push(`- Audio source: ${LIBRISPEECH_CLIP.attribution}`);
   }
   lines.push(
     `- Plan: ${plan.rounds} ${plan.rounds === 1 ? 'round' : 'rounds'}, warm-up ${plan.warmup ? 'on' : 'off'}, ${plan.settleMs / 1000} s between rounds, machines ${plan.sequencing === 'concurrent' ? 'together' : 'taking turns in ABBA order'}, rounds summed up by their ${statisticWord(statisticOf(plan))}`,
@@ -882,11 +672,7 @@ export function toMarkdown(session: SessionView): string {
     `- A machine wins a row only when its ${statisticWord(statisticOf(plan))} is more than ${Math.round((GATE_RATIO - 1) * 100)} percent better than the runner-up's, or both ran at least ${RANGE_MIN_ROUNDS} rounds and its round-to-round range does not overlap the runner-up's. Otherwise the row is a tie. Failed rounds and the warm-up never count.`,
     metricKind(session) === 'throughput'
       ? '- Ratio headlines cover aggregate output speed, time to first token under load and tokens per joule, for the same number of requests at once on every machine.'
-      : session.workload === 'image'
-        ? '- Ratio headlines cover time per image, denoising speed and energy per image, all for the same prompt, size, steps and seed.'
-        : session.workload === 'transcribe'
-          ? "- Ratio headlines cover real-time factor, word error rate and energy per audio minute, which do not depend on how long the audio is. The real-time factor is Unsloth's own when every machine reports it."
-          : "- Ratio headlines cover only time to first token, decode speed, prompt processing and tokens per joule, which do not depend on how much each model chose to write. Time to first token and decode speed are the servers' own numbers when every machine reports them, and Model Duel's measurement otherwise.",
+      : "- Ratio headlines cover only time to first token, decode speed, prompt processing and tokens per joule, which do not depend on how much each model chose to write. Time to first token and decode speed are the servers' own numbers when every machine reports them, and Model Duel's measurement otherwise.",
     '- Energy is approximate: GPU board power on NVIDIA and the GPU rail on Apple, read twice a second and added up over the run.',
     '',
     'Made with Model Duel.',

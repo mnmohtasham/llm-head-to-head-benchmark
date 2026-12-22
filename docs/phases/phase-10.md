@@ -1,5 +1,7 @@
 # Phase 10 record
 
+> **Removed in phase 28, 2026-12-22,** at Mani's request, with the Image tab. This record is kept as history.
+
 - Date: 2026-09-25
 - Commit and tag: branch `phase-10`, merged into `main`, tagged `v1.0`, milestone M3.
 - Machine: `test`, NVIDIA RTX 3060 12 GB, Studio v0.1.815-beta, with

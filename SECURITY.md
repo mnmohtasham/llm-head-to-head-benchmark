@@ -41,7 +41,7 @@ It protects against:
   and can connect to nothing but the public module CDNs it may load scripts from. The app accepts
   messages only from its own frames and treats every field as untrusted.
 
-- **Graded code**: a HumanEval answer's Python runs in Pyodide (CPython compiled to WebAssembly),
+- **Graded code**: a coding answer's Python runs in Pyodide (CPython compiled to WebAssembly),
   in a child process started with Node's permission model (`--permission`: reads of Pyodide's own
   files only, no writes, no child processes, workers or addons), with
   `--disallow-code-generation-from-strings`, an empty environment, the Python-to-JavaScript

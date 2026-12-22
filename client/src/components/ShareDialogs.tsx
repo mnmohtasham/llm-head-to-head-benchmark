@@ -158,7 +158,7 @@ const NEVER_SENT = [
   'API keys and tokens',
   'machine names, addresses and notes',
   'your name',
-  'your own prompts and audio: only standard ones can be sent',
+  'your own prompts: only standard ones can be sent',
   'answers and thinking',
   'file names and paths',
 ];

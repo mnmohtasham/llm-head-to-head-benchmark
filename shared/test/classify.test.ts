@@ -61,10 +61,10 @@ const statuses = (raw: ProbeRaw) =>
   );
 
 describe('classifyProbe on recorded probes', () => {
-  it('finds everything on the fake Mac, with a note that whisper.cpp is missing', () => {
+  it('finds everything on the fake Mac', () => {
     const report = classifyProbe(fixture('mock-mac-mlx').raw);
     expect(report.overall).toBe('ok');
-    expect(Object.values(report.capabilities).map((c) => c.status)).toEqual(Array(6).fill('ok'));
+    expect(Object.values(report.capabilities).map((c) => c.status)).toEqual(Array(4).fill('ok'));
     expect(report.versions).toMatchObject({ unsloth: '2026.9.2', llamaCpp: 'b9585', cuda: null });
     expect(report.platform).toMatchObject({
       backend: 'mlx',
@@ -75,21 +75,14 @@ describe('classifyProbe on recorded probes', () => {
     expect(report.text).toMatchObject({ backend: 'gguf', quant: 'Q4_K_M', contextLength: 32768 });
     expect(report.telemetry.powerW).toBeNull(); // Apple's first power reading is always empty
     expect(report.capabilities.telemetry.summary).toContain('power n/a');
-    expect(report.issues).toEqual([
-      expect.objectContaining({
-        capability: 'stt',
-        severity: 'info',
-        title: expect.stringMatching(/whisper\.cpp/),
-      }),
-    ]);
+    expect(report.issues).toEqual([]);
     expect(report.rtt.samplesMs).toHaveLength(3);
   });
 
-  it('finds everything on the fake Linux machine, whisper.cpp included', () => {
+  it('finds everything on the fake Linux machine', () => {
     const report = classifyProbe(fixture('mock-linux-cuda').raw);
     expect(report.overall).toBe('ok');
     expect(report.issues).toEqual([]);
-    expect(report.stt.engines.every((engine) => engine.available)).toBe(true);
     expect(report.telemetry.powerW).not.toBeNull();
     expect(report.gpus[0]?.name).toBe('NVIDIA GeForce RTX 5090');
   });
@@ -102,8 +95,6 @@ describe('classifyProbe on recorded probes', () => {
       reachable: 'ok',
       key: 'error',
       text: 'unknown',
-      stt: 'unknown',
-      image: 'unknown',
       telemetry: 'unknown',
     });
     expect(report.issues[0]?.title).toBe('This machine needs an API key.');
@@ -178,24 +169,15 @@ describe('classifyProbe on failures', () => {
       status: STATUS,
       models: notFound,
       props: notFound,
-      stt: notFound,
-      image: notFound,
       telemetry: notFound,
     });
     const report = classifyProbe(raw);
     expect(statuses(raw)).toMatchObject({
       text: 'ok',
-      stt: 'missing',
-      image: 'missing',
       telemetry: 'missing',
     });
     expect(report.overall).toBe('warning');
-    expect(report.issues.map((issue) => issue.severity)).toEqual([
-      'warning',
-      'info',
-      'info',
-      'info',
-    ]);
+    expect(report.issues.map((issue) => issue.severity)).toEqual(['warning', 'info']);
   });
 
   it('checks the key through the system route when the status route is missing', () => {
@@ -225,19 +207,13 @@ describe('classifyProbe on failures', () => {
     ]);
   });
 
-  it('treats a machine without GPU telemetry or speech engines as missing those', () => {
+  it('treats a machine without GPU telemetry as missing it', () => {
     const raw = probe({
       health: HEALTHY,
       status: STATUS,
       telemetry: route(200, { available: false, backend: 'cpu', devices: [] }),
-      stt: route(200, {
-        available: false,
-        transformers: { available: false },
-        gguf: { available: false },
-        mtmd: { available: false },
-      }),
     });
-    expect(statuses(raw)).toMatchObject({ telemetry: 'missing', stt: 'missing' });
+    expect(statuses(raw)).toMatchObject({ telemetry: 'missing' });
     expect(classifyProbe(raw).overall).toBe('ok');
   });
 });

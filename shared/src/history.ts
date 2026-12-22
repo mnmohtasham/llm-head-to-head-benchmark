@@ -18,13 +18,11 @@ import type { Statistic } from './stats';
 export const HISTORY_METRICS: Readonly<Record<MetricKind, readonly string[]>> = {
   text: ['decode', 'ttft', 'pass', 'codeScore'],
   throughput: ['aggregate', 'ttftMedian'],
-  transcribe: ['rtf'],
-  image: ['stepsPerSec'],
 };
 
 /** Which runs of the machine and model count; each narrows the history to what the first run was asked. */
 export interface HistoryFilter {
-  /** The same prompt; for transcription and image races, the same settings. */
+  /** The same prompt. */
   samePrompt: boolean;
   sameThinking: boolean;
   /** Throughput only: the same number of requests at once. */

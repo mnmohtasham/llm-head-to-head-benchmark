@@ -3,10 +3,8 @@ import { CLOUD_INFO, type CloudProvider } from './cloud';
 import { SERVER_LABEL, type MachineServer } from './engines';
 import { metricKind, metricsFor, type Better, type MetricKind, type MetricUnit } from './compare';
 import { formatValue } from './format';
-import { IMAGE_PRESETS } from './images';
 import { PRESETS } from './presets';
 import {
-  audioSource,
   backendLabel,
   publicSession,
   speculativeOn,
@@ -83,13 +81,12 @@ export interface DeviceRun {
   thinking: string | null;
   maxTokens: number | null;
   /**
-   * For a text race, how this machine's run differs from the standard test of its prompt, in what
-   * it was asked and in how its model was loaded; empty when it is one. Null for the other
-   * workloads, which have no standard yet.
+   * How this machine's run differs from the standard test of its prompt, in what it was asked and
+   * in how its model was loaded; empty when it is one.
    */
-  standardDiff: string[] | null;
+  standardDiff: string[];
   concurrency: number | null;
-  /** The workload's settings in a few words, for transcription and image races. */
+  /** Sampling other than the default, in a few words. */
   settings: string | null;
 
   /** Medians over the counted rounds that finished, by metric key; `finish` is text. */
@@ -121,14 +118,6 @@ function gpuName(gpus: Array<{ name: string }>): string | null {
   if (names.length === 1)
     return gpus.length > 1 ? `${gpus.length}× ${names[0]}` : (names[0] ?? null);
   return gpus.map((g) => g.name).join(' + ');
-}
-
-const QUANT_IN_FILE = /(?:UD-)?(?:I?Q\d(?:_[A-Z0-9]+)*|BF16|F16|F32)(?=\.gguf$|[-.])/i;
-
-/** The quant in a GGUF file name, such as `Q4_K_M` in `flux-2-klein-4b-Q4_K_M.gguf`. */
-export function quantOfFile(file: string | null): string | null {
-  if (!file) return null;
-  return QUANT_IN_FILE.exec(file.split('/').pop() ?? file)?.[0] ?? null;
 }
 
 function median(values: number[]): number | null {
@@ -173,7 +162,7 @@ export function deviceRuns(session: StoredSession | SessionView): DeviceRun[] {
   const view = publicSession(session);
   const kind = metricKind(view);
   const stats = sessionStats(view);
-  const text = view.workload === 'text' ? view.config : null;
+  const text = view.config;
 
   return view.machines.map((machine, i) => {
     const p = view.provenance[i] ?? null;
@@ -181,7 +170,7 @@ export function deviceRuns(session: StoredSession | SessionView): DeviceRun[] {
     const status = p?.statusBefore ?? null;
     const runs = runsOf(view, machine.id);
     const done = runs.filter((run) => run.state === 'done');
-    const chatModel = text !== null && cloud === null;
+    const chatModel = cloud === null;
     const lmstudio = p?.server === 'lmstudio';
     // Machines saved before other servers were added ran Unsloth Studio.
     const server: MachineServer = p?.server ?? 'unsloth';
@@ -193,90 +182,63 @@ export function deviceRuns(session: StoredSession | SessionView): DeviceRun[] {
           ? null
           : SERVER_LABEL[server];
 
-    let model: string | null;
-    let quant: string | null = null;
-    let engine: string | null;
-    let settings: string | null = null;
-    if (text) {
-      // Sampling other than the default, so two runs that differ in it are not called like for
-      // like. The seed is sent only with cold prefill.
-      const changed = (Object.keys(DEFAULT_SAMPLING) as Array<keyof typeof DEFAULT_SAMPLING>)
+    const model = cloud
+      ? (cloud.model?.id ?? null)
+      : (status?.activeModel ?? runs[0]?.modelBefore ?? null);
+    const quant = cloud ? null : (status?.quant ?? null);
+    const engine = cloud
+      ? `${CLOUD_INFO[cloud.provider].label} API`
+      : status?.backend
+        ? serverName === null
+          ? backendLabel(status.backend)
+          : status.backend === 'other'
+            ? serverName
+            : `${serverName} ${backendLabel(status.backend)}`
+        : null;
+    // Sampling other than the default, so two runs that differ in it are not called like for
+    // like. The seed is sent only with cold prefill.
+    const settings =
+      (Object.keys(DEFAULT_SAMPLING) as Array<keyof typeof DEFAULT_SAMPLING>)
         .filter(
           (key) =>
             (key !== 'seed' || text.prefill === 'cold') &&
             text.sampling[key] !== DEFAULT_SAMPLING[key],
         )
-        .map((key) => `${key} ${text.sampling[key]}`);
-      if (changed.length > 0) settings = changed.join(', ');
-    }
-    if (view.workload === 'text') {
-      model = cloud
-        ? (cloud.model?.id ?? null)
-        : (status?.activeModel ?? runs[0]?.modelBefore ?? null);
-      quant = cloud ? null : (status?.quant ?? null);
-      engine = cloud
-        ? `${CLOUD_INFO[cloud.provider].label} API`
-        : status?.backend
-          ? serverName === null
-            ? backendLabel(status.backend)
-            : status.backend === 'other'
-              ? serverName
-              : `${serverName} ${backendLabel(status.backend)}`
-          : null;
-    } else if (view.workload === 'transcribe') {
-      const stt = p?.sttAfter ?? null;
-      model = stt?.loadedModel ?? view.config.model;
-      const device = stt?.device ?? null;
-      engine = `${stt?.loadedEngine ?? view.config.engine}${device ? ` on ${device}` : ''}`;
-      settings = `${audioSource(view.config)}, ${view.config.language}`;
-    } else {
-      // An image race.
-      const image = p?.imageAfter ?? null;
-      model = image?.repoId ?? view.config.model;
-      quant =
-        quantOfFile(image?.ggufFilename ?? view.config.ggufFilename) ??
-        image?.transformerQuant ??
-        null;
-      engine = image?.engine ? `${image.engine}${image.device ? ` on ${image.device}` : ''}` : null;
-      const c = view.config;
-      const preset = IMAGE_PRESETS.find((option) => option.id === c.preset)?.label ?? 'Custom';
-      settings = `${preset}, ${c.width}×${c.height}, ${c.steps} steps, guidance ${c.guidance}, seed ${c.seed}`;
-    }
+        .map((key) => `${key} ${text.sampling[key]}`)
+        .join(', ') || null;
 
     let thinking: string | null = null;
-    if (text) {
-      const effort = (e: unknown) => (typeof e === 'string' ? `, ${e}` : '');
-      if (cloud) {
-        const takes = cloud.model?.thinking ?? 'optional';
-        thinking =
-          takes === 'none'
+    const effort = (e: unknown) => (typeof e === 'string' ? `, ${e}` : '');
+    if (cloud) {
+      const takes = cloud.model?.thinking ?? 'optional';
+      thinking =
+        takes === 'none'
+          ? 'off'
+          : takes === 'always' || text.thinking
+            ? `on${effort(text.reasoningEffort)}`
+            : 'off';
+    } else if (lmstudio && p?.request) {
+      const r = typeof p.request.reasoning === 'string' ? p.request.reasoning : null;
+      thinking = r === null ? 'model default' : r === 'off' || r === 'on' ? r : `on, ${r}`;
+    } else if (server === 'ollama' && p?.request) {
+      const think = p.request.think;
+      thinking =
+        think === undefined
+          ? status?.supportsReasoning
+            ? 'model default'
+            : 'off'
+          : think === false
             ? 'off'
-            : takes === 'always' || text.thinking
-              ? `on${effort(text.reasoningEffort)}`
-              : 'off';
-      } else if (lmstudio && p?.request) {
-        const r = typeof p.request.reasoning === 'string' ? p.request.reasoning : null;
-        thinking = r === null ? 'model default' : r === 'off' || r === 'on' ? r : `on, ${r}`;
-      } else if (server === 'ollama' && p?.request) {
-        const think = p.request.think;
-        thinking =
-          think === undefined
-            ? status?.supportsReasoning
-              ? 'model default'
-              : 'off'
-            : think === false
-              ? 'off'
-              : think === true
-                ? 'on'
-                : `on, ${String(think)}`;
-      } else if (server === 'openai-compatible' && p?.request) {
-        const kwargs = p.request.chat_template_kwargs as { enable_thinking?: unknown } | undefined;
-        thinking =
-          kwargs?.enable_thinking === false ? 'off' : `on${effort(p.request.reasoning_effort)}`;
-      } else if (p?.request) {
-        thinking =
-          p.request.enable_thinking === false ? 'off' : `on${effort(p.request.reasoning_effort)}`;
-      }
+            : think === true
+              ? 'on'
+              : `on, ${String(think)}`;
+    } else if (server === 'openai-compatible' && p?.request) {
+      const kwargs = p.request.chat_template_kwargs as { enable_thinking?: unknown } | undefined;
+      thinking =
+        kwargs?.enable_thinking === false ? 'off' : `on${effort(p.request.reasoning_effort)}`;
+    } else if (p?.request) {
+      thinking =
+        p.request.enable_thinking === false ? 'off' : `on${effort(p.request.reasoning_effort)}`;
     }
 
     const metrics: Record<string, number | string | null> = {};
@@ -306,7 +268,7 @@ export function deviceRuns(session: StoredSession | SessionView): DeviceRun[] {
             ? view.state
             : 'failed';
     const kv = status?.cacheTypeKv ?? (status?.mlxKvBits ? `${status.mlxKvBits}-bit` : null);
-    const preset = text ? PRESETS.find((option) => option.id === text.preset) : undefined;
+    const preset = PRESETS.find((option) => option.id === text.preset);
 
     return {
       key: `${view.id}/${machine.id}`,
@@ -369,24 +331,26 @@ export function deviceRuns(session: StoredSession | SessionView): DeviceRun[] {
       gpuMemoryMode: chatModel ? (status?.gpuMemoryMode ?? null) : null,
       chatModel,
 
-      prompt: text
-        ? text.preset === 'custom'
+      prompt:
+        text.preset === 'custom'
           ? `Custom: ${text.prompt.length > 48 ? `${text.prompt.slice(0, 48).trimEnd()}…` : text.prompt}`
-          : (preset?.label ?? text.preset)
-        : null,
-      promptText: text ? promptKey(text.prompt) : null,
+          : (preset?.label ?? text.preset),
+      promptText: promptKey(text.prompt),
       promptTokens: median(
         done
           .map((run) => run.client?.promptTokens)
           .filter((v): v is number => typeof v === 'number'),
       ),
-      prefill: text ? text.prefill : null,
+      prefill: text.prefill,
       thinking,
-      maxTokens: text ? text.maxTokens : null,
-      standardDiff: text
-        ? runStandardDeviations(text, view.plan, chatModel ? status : null, chatModel ? runs : [])
-        : null,
-      concurrency: text && text.mode === 'throughput' ? text.concurrency : null,
+      maxTokens: text.maxTokens,
+      standardDiff: runStandardDeviations(
+        text,
+        view.plan,
+        chatModel ? status : null,
+        chatModel ? runs : [],
+      ),
+      concurrency: text.mode === 'throughput' ? text.concurrency : null,
       settings,
 
       metrics,
@@ -432,8 +396,6 @@ export function shortDate(iso: string): string {
 export const KIND_LABELS: Record<MetricKind, string> = {
   text: 'Text',
   throughput: 'Throughput',
-  transcribe: 'Transcribe',
-  image: 'Image',
 };
 
 /** The one number that sums up a run of each kind, for the table of every kind. */
@@ -441,8 +403,6 @@ export const KIND_LABELS: Record<MetricKind, string> = {
 const HEADLINE: Record<MetricKind, readonly string[]> = {
   text: ['decodeServer', 'decode'],
   throughput: ['aggregate'],
-  transcribe: ['rtfServer', 'rtf'],
-  image: ['stepsPerSec'],
 };
 
 function headlineOf(r: DeviceRun, statistic: Statistic): { key: string; value: number } | null {
@@ -457,8 +417,6 @@ function headlineOf(r: DeviceRun, statistic: Statistic): { key: string; value: n
 const INITIAL_METRICS: Record<MetricKind, readonly string[]> = {
   text: ['firstAnswer', 'ttftServer', 'ttft', 'decodeServer', 'decode', 'prompt', 'tokensPerJoule'],
   throughput: ['aggregate', 'perRequest', 'ttftMedian', 'ttftP95', 'batchTime', 'tokensPerJoule'],
-  transcribe: ['rtfServer', 'rtf', 'processingServer', 'wer', 'load', 'joulesPerMinute'],
-  image: ['imageTime', 'stepsPerSec', 'firstStep', 'load', 'energyPerImage'],
 };
 
 const SERVER_NAMES: Record<DeviceRun['server'], string> = {
@@ -663,20 +621,16 @@ export function runColumns(view: RunsView, statistic: Statistic = 'median'): Run
       filter: true,
       initial: true,
     },
-    ...(view === 'transcribe'
-      ? []
-      : [
-          {
-            id: 'quant',
-            label: 'Quant',
-            group: 'Model',
-            value: (r: DeviceRun) => r.quant,
-            text: (r: DeviceRun) => show(r.quant),
-            numeric: false,
-            filter: true,
-            initial: true,
-          } satisfies RunColumn,
-        ]),
+    {
+      id: 'quant',
+      label: 'Quant',
+      group: 'Model',
+      value: (r) => r.quant,
+      text: (r) => show(r.quant),
+      numeric: false,
+      filter: true,
+      initial: true,
+    },
     {
       id: 'engine',
       label: 'Engine',
@@ -864,7 +818,7 @@ export function runColumns(view: RunsView, statistic: Statistic = 'median'): Run
           } satisfies RunColumn,
         ]
       : []),
-    ...(view === 'transcribe' || view === 'image' || view === 'all'
+    ...(view === 'all'
       ? [
           {
             id: 'settings',
@@ -874,7 +828,7 @@ export function runColumns(view: RunsView, statistic: Statistic = 'median'): Run
             text: (r: DeviceRun) => show(r.settings),
             numeric: false,
             filter: true,
-            initial: view !== 'all',
+            initial: false,
           } satisfies RunColumn,
         ]
       : []),
@@ -896,7 +850,7 @@ export function runColumns(view: RunsView, statistic: Statistic = 'median'): Run
       numeric: true,
       filter: false,
       initial: true,
-      hint: 'Decode speed for text and real-time factor for transcription, as the machine’s server reported them where it did; aggregate speed for throughput and denoising speed for images',
+      hint: 'Decode speed for text, as the machine’s server reported it where it did; aggregate speed for throughput',
     });
   } else {
     const initial = INITIAL_METRICS[view];

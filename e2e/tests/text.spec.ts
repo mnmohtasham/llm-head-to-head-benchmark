@@ -56,7 +56,10 @@ async function setUp(page: Page, names: string[], options: SetUp = {}) {
     await box.setChecked(names.includes(machine.name));
   }
   const choose = async (group: string, option: string) =>
-    page.getByRole('radiogroup', { name: group }).getByRole('radio', { name: option }).click();
+    page
+      .getByRole('radiogroup', { name: group })
+      .getByRole('radio', { name: option, exact: true })
+      .click();
   await choose('Thinking', options.thinking === false ? 'Off' : 'On');
   await choose('Warm-up', options.warmup ? 'On' : 'Off');
   await choose('Order', options.turns ? 'Take turns' : 'Together');
@@ -499,7 +502,7 @@ test.describe('presets, prefill and pre-flight', () => {
 
   test('fixed length makes every machine stop on length', async ({ page }) => {
     await setUp(page, [MAC.name, LINUX.name], {
-      preset: 'Fixed length',
+      preset: 'Speed · short',
       thinking: false,
       maxTokens: 20,
       rounds: 2,
@@ -540,6 +543,7 @@ test.describe('presets, prefill and pre-flight', () => {
       report.locator(`tr[data-machine="${LINUX.name}"] [data-status="fail"]`),
     ).toHaveText('41');
     await expect(page.getByTestId('pack-pair')).toContainText('unlikely to be chance');
+    await expect(report).toContainText('pass@1');
     const pass = page.getByTestId('compare').locator('tr[data-key="pass"]');
     await expect(pass.locator(`td[data-machine="${MAC.name}"]`)).toContainText('100');
     // Each problem is a round, marked for each machine.
@@ -553,6 +557,34 @@ test.describe('presets, prefill and pre-flight', () => {
       'data-grade',
       'fail',
     );
+  });
+
+  test('a security review counts false alarms and missed holes apart, at temperature 0', async ({
+    page,
+    request,
+  }) => {
+    for (const mock of MOCKS) {
+      await stream(request, mock, { startupMs: 5, tokenMs: 1, jitterMs: 0 });
+    }
+    await setUp(page, [MAC.name, LINUX.name], { preset: 'Security review', thinking: false });
+    await page.getByText('Sampling', { exact: true }).click();
+    await expect(page.getByLabel('Temperature')).toHaveValue('0');
+    await expect(page.locator('#rounds-hint')).toContainText('One round per problem: 30');
+    await page.getByRole('button', { name: 'Start' }).click();
+    const report = page.getByTestId('pack-report');
+    await expect(report).toBeVisible({ timeout: 60_000 });
+    const row = (name: string) => report.locator(`tr[data-machine="${name}"]`);
+    await expect(row(MAC.name).getByTestId('pack-passed')).toHaveText('30 of 30');
+    // The Linux stand-in calls every file safe: right for the fixed half, and it misses every hole.
+    await expect(row(LINUX.name).getByTestId('pack-passed')).toHaveText('15 of 30');
+    await expect(row(LINUX.name).locator('[data-mistake="missed"]')).toHaveText('15');
+    await expect(row(LINUX.name).locator('[data-mistake="false-alarm"]')).toHaveText('0');
+    // Another prompt goes back to its own temperature.
+    await page
+      .getByRole('radiogroup', { name: 'Prompt' })
+      .getByRole('radio', { name: 'Code', exact: true })
+      .click();
+    await expect(page.getByLabel('Temperature')).not.toHaveValue('0');
   });
 });
 
@@ -819,7 +851,9 @@ test.describe('one machine', () => {
     await expect(page.getByLabel('Max tokens')).toHaveValue('333');
 
     const radio = (group: string, option: string) =>
-      page.getByRole('radiogroup', { name: group }).getByRole('radio', { name: option });
+      page
+        .getByRole('radiogroup', { name: group })
+        .getByRole('radio', { name: option, exact: true });
     const expectKept = async () => {
       await expect(page.getByLabel('Max tokens')).toHaveValue('333');
       await expect(page.getByRole('textbox', { name: 'Custom prompt' })).toHaveValue(
@@ -862,7 +896,9 @@ test.describe('one machine', () => {
     await setUp(page, [LINUX.name], { thinking: false, ready: false });
     await page.getByRole('button', { name: 'Reset to defaults' }).click();
     const radio = (group: string, option: string) =>
-      page.getByRole('radiogroup', { name: group }).getByRole('radio', { name: option });
+      page
+        .getByRole('radiogroup', { name: group })
+        .getByRole('radio', { name: option, exact: true });
     const tokens = page.getByLabel('Max tokens');
     const hint = page.getByTestId('max-tokens-hint');
 

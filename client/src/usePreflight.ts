@@ -94,7 +94,6 @@ export function usePreflight(requestKey: string | null, paused: boolean) {
           issues: found,
           promptTokens: current?.result?.promptTokens ?? {},
           promptWords: current?.result?.promptWords ?? 0,
-          audio: current?.result?.audio ?? null,
         },
         error: null,
       });

@@ -37,11 +37,6 @@ function session(): StoredSession {
     statusBefore: makeStatus({ modelIdentifier: '/home/mani/models/qwen.gguf' }),
     statusAfter: null,
     request: { model: 'qwen', messages: [{ role: 'user', content: 'Hi' }] },
-    sttBefore: null,
-    sttAfter: null,
-    imageBefore: null,
-    imageAfter: null,
-    restore: null,
     agent: null,
   }));
   const run = s.rounds[0]?.runs[1];
@@ -93,7 +88,7 @@ describe('the result file', () => {
       };
     }
     const result = buildResult(s, generator);
-    expect(result.machines.map((m) => m.standard?.version)).toEqual([2, 2]);
+    expect(result.machines.map((m) => m.standard?.version)).toEqual([3, 3]);
     const [first, other] = result.machines.map((m) => m.standard);
     // The test session asks for a custom prompt, so neither is standard; the second loaded off too.
     expect(first?.met).toBe(false);

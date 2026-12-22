@@ -28,7 +28,10 @@ async function reset(request: APIRequestContext) {
 const pane = (page: Page, name: string) =>
   page.getByTestId('run-pane').and(page.locator(`[data-machine="${name}"]`));
 const choose = (page: Page, group: string, option: string) =>
-  page.getByRole('radiogroup', { name: group }).getByRole('radio', { name: option }).click();
+  page
+    .getByRole('radiogroup', { name: group })
+    .getByRole('radio', { name: option, exact: true })
+    .click();
 
 test.beforeAll(async ({ request }) => {
   await reset(request);
@@ -66,12 +69,7 @@ test('adds an LM Studio machine and probes it as LM Studio', async ({ page }) =>
   await expect(card.getByTestId('server-label')).toHaveText('LM Studio');
   await expect(card.getByTestId('overall')).toHaveText('Ready');
   await expect(card.getByTestId('cap-text')).toHaveAttribute('data-status', 'ok');
-  await expect(card.getByTestId('cap-stt')).toHaveAttribute('data-status', 'missing');
   await expect(card).toContainText('qwen/qwen3.8-27b Q4_K_M loaded · 3 downloaded');
-
-  // The tabs that need Unsloth leave it out.
-  await page.goto('/#/transcribe');
-  await expect(page.getByRole('checkbox', { name: new RegExp(NAME) })).toHaveCount(0);
 });
 
 test('loads another model through LM Studio on the Models tab', async ({ page }) => {

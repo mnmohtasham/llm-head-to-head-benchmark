@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SAMPLING } from '../src/chat';
-import { isPack } from '../src/packs';
-import { suggestedMaxTokens } from '../src/presets';
+import { CORE_PACKS, isPack, SKILLS } from '../src/packs';
+import { isFixedLength, suggestedMaxTokens } from '../src/presets';
 import { DEFAULT_PLAN } from '../src/session';
 import {
   STANDARD_SUITES,
@@ -40,7 +40,7 @@ describe('the standard conditions', () => {
     ).toEqual([]);
     // More rounds than the least are still standard.
     expect(standardDeviations(standard, { rounds: 10, warmup: true })).toEqual([]);
-    expect(standardNote([])).toContain('Standard test (v2)');
+    expect(standardNote([])).toContain('Standard test (v3)');
   });
 
   it('name each way a race differs', () => {
@@ -89,13 +89,18 @@ describe('the standard suites', () => {
       expect(parsed.success, suite.id).toBe(true);
       if (parsed.success) expect(suiteSize(parsed.data)).toBeLessThanOrEqual(MAX_SUITE_RACES);
     }
-    // Full is every single prompt; the graded packs have a suite of their own.
-    expect(STANDARD_SUITES.find((s) => s.id === 'full')?.presets).toHaveLength(
-      SUITE_PRESET_IDS.filter((id) => !isPack(id)).length,
-    );
-    expect(STANDARD_SUITES.find((s) => s.id === 'correctness')?.presets).toEqual([
-      'humaneval-quick',
-    ]);
+    // Both scorecards hold the speed prompts and every skill, so each gives both scores.
+    for (const id of ['scorecard', 'scorecard-thinking']) {
+      const presets = STANDARD_SUITES.find((s) => s.id === id)?.presets ?? [];
+      expect(presets.filter(isFixedLength)).toHaveLength(3);
+      expect(presets.filter(isPack)).toEqual(CORE_PACKS);
+    }
+    // The deep ones test every skill there is.
+    for (const id of ['deep', 'deep-thinking']) {
+      const presets = STANDARD_SUITES.find((s) => s.id === id)?.presets ?? [];
+      expect(presets.filter(isFixedLength)).toHaveLength(3);
+      expect(presets.filter(isPack)).toEqual(SKILLS.map((skill) => skill.pack));
+    }
   });
 
   it('give every race the Max tokens of its own prompt and thinking setting', () => {

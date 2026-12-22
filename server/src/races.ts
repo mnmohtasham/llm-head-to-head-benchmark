@@ -1,15 +1,13 @@
 import {
   hasErrors,
   hasWarnings,
-  imagePrompt,
   type PreflightIssue,
   type PreflightRequest,
   type PreflightResult,
   type SessionRequest,
   type SessionView,
 } from '@duel/shared';
-import type { AudioStore } from './audio';
-import { platformName, runImagePreflight, runPreflight, runTranscribePreflight } from './preflight';
+import { runPreflight } from './preflight';
 import { resolvePrompt } from './presets';
 import type { SessionManager } from './sessions';
 import type { MachineStore, StoredMachine } from './store';
@@ -42,8 +40,7 @@ export const SUITE_RUNNING =
   'A suite is running its races one after another. Wait for it to finish, or cancel it on the Suites tab.';
 
 /**
- * The one race slot. Every race starts here, from the Text, Transcribe and Image tabs and from a
- * suite: the machine check, the busy check, pre-flight and its refusals are the same for all.
+ * The one race slot. Every race starts here, from the Text tab and from a suite: the machine check, the busy check, pre-flight and its refusals are the same for all.
  * While a suite runs the slot is the suite's, and only its own races start.
  */
 export class RaceStarter {
@@ -58,20 +55,12 @@ export class RaceStarter {
       sessions: SessionManager;
       /** True while a model load runs on the machine. */
       isLoading: (machineId: string) => boolean;
-      audio: AudioStore;
     },
   ) {}
 
   /** The fairness checks for a race that has not started. */
   preflight(machines: StoredMachine[], request: PreflightRequest): Promise<PreflightResult> {
-    const { store, isLoading, audio } = this.deps;
-    return request.workload === 'text'
-      ? runPreflight(machines, request.config, isLoading)
-      : request.workload === 'transcribe'
-        ? runTranscribePreflight(machines, request.config, isLoading, audio)
-        : runImagePreflight(machines, request.config, isLoading, (id) =>
-            platformName(store.lastProbe(id)?.report ?? null),
-          );
+    return runPreflight(machines, request.config, this.deps.isLoading);
   }
 
   /** True while a race runs or is in pre-flight. */
@@ -139,14 +128,10 @@ export class RaceStarter {
         );
       }
       if (this.closed) return refuse(503, 'closing', 'Model Duel is stopping.');
-      const session = this.deps.sessions.start(
-        ready,
-        request.workload === 'text'
-          ? { ...request, config: { ...request.config, prompt: resolvePrompt(request.config) } }
-          : request.workload === 'image'
-            ? { ...request, config: { ...request.config, prompt: imagePrompt(request.config) } }
-            : request,
-      );
+      const session = this.deps.sessions.start(ready, {
+        ...request,
+        config: { ...request.config, prompt: resolvePrompt(request.config) },
+      });
       return { ok: true, session };
     } finally {
       this.starting = false;

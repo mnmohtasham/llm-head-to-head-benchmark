@@ -88,7 +88,7 @@ describe('security headers', () => {
 });
 
 describe('caching and compression', () => {
-  it('keeps bundles for good, checks the page each time, and lets routes set their own', async () => {
+  it('keeps bundles for good, and checks the page each time', async () => {
     const app = await appWithClient({
       'index.html': '<!doctype html><title>Model Duel</title>',
       'assets/index-abc123.js': 'console.log(1);',
@@ -97,9 +97,6 @@ describe('caching and compression', () => {
       'public, max-age=31536000, immutable',
     );
     expect((await app.inject({ url: '/' })).headers['cache-control']).toBe('no-cache');
-    expect((await app.inject({ url: '/api/audio/clip.wav' })).headers['cache-control']).toBe(
-      'public, max-age=86400',
-    );
     await app.close();
   });
 

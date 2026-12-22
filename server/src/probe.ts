@@ -23,15 +23,7 @@ export const DEFAULT_PROBE_TIMEOUTS: ProbeTimeouts = {
 };
 
 const SLOW_ROUTES: ReadonlySet<RouteKey> = new Set<RouteKey>(['models', 'hardware']);
-const AFTER_KEY_CHECK: readonly RouteKey[] = [
-  'system',
-  'hardware',
-  'models',
-  'props',
-  'stt',
-  'image',
-  'telemetry',
-];
+const AFTER_KEY_CHECK: readonly RouteKey[] = ['system', 'hardware', 'models', 'props', 'telemetry'];
 const RTT_SAMPLES = 3;
 
 /**

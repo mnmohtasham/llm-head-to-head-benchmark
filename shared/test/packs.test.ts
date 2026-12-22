@@ -5,7 +5,7 @@ import {
   HUMANEVAL_QUICK,
   isPack,
   mcnemarP,
-  packProblems,
+  PACK_SIZES,
   passInterval,
   problemImports,
 } from '../src/packs';
@@ -20,7 +20,7 @@ const problem = {
 
 describe('the HumanEval packs', () => {
   it('ask every problem, or every fourth one, always the same', () => {
-    expect(packProblems('humaneval')).toHaveLength(164);
+    expect(PACK_SIZES.humaneval).toBe(164);
     expect(HUMANEVAL_QUICK).toHaveLength(41);
     expect(HUMANEVAL_QUICK.slice(0, 3)).toEqual([0, 4, 8]);
     expect(HUMANEVAL_QUICK.at(-1)).toBe(160);

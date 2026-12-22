@@ -48,8 +48,6 @@ export function makeRun(
     telemetry: null,
     timeline: null,
     requestedAtMs: null,
-    transcription: null,
-    image: null,
     throughput: null,
   };
 }

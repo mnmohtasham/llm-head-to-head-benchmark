@@ -10,8 +10,6 @@ export const PROBE_ROUTES = {
   hardware: '/api/system/hardware?include_details=true',
   models: '/v1/models',
   props: '/v1/props',
-  stt: '/api/inference/audio/stt/status',
-  image: '/api/inference/images/status',
   telemetry: '/api/train/hardware',
   /** LM Studio: `{"lmstudio": true}` without a token, and its models with one. */
   lmGreeting: '/lmstudio-greeting',
@@ -58,21 +56,12 @@ export interface ProbeRaw {
   rttMs: number[];
 }
 
-export type CapabilityKey = 'reachable' | 'key' | 'text' | 'stt' | 'image' | 'telemetry';
-export const CAPABILITY_KEYS: readonly CapabilityKey[] = [
-  'reachable',
-  'key',
-  'text',
-  'stt',
-  'image',
-  'telemetry',
-];
+export type CapabilityKey = 'reachable' | 'key' | 'text' | 'telemetry';
+export const CAPABILITY_KEYS: readonly CapabilityKey[] = ['reachable', 'key', 'text', 'telemetry'];
 export const CAPABILITY_LABELS: Record<CapabilityKey, string> = {
   reachable: 'Reachable',
   key: 'Key',
   text: 'Text',
-  stt: 'STT',
-  image: 'Image',
   telemetry: 'Telemetry',
 };
 
@@ -94,13 +83,6 @@ export interface ProbeIssue {
   hint: string;
 }
 
-export interface SttEngine {
-  name: 'transformers' | 'gguf' | 'mtmd';
-  label: string;
-  available: boolean;
-  loadedModel: string | null;
-}
-
 export interface ProbeReport {
   overall: 'ok' | 'warning' | 'error';
   capabilities: Record<CapabilityKey, Capability>;
@@ -111,7 +93,7 @@ export interface ProbeReport {
     llamaCpp: string | null;
     torch: string | null;
     cuda: string | null;
-    /** A text-only server's software and version, such as "Ollama 0.12.6" or "llama.cpp b6800". */
+    /** Another server's software and version, such as "Ollama 0.12.6" or "llama.cpp b6800". */
     engine?: string | null;
   };
   platform: {
@@ -132,13 +114,6 @@ export interface ProbeReport {
     loadedCount: number | null;
     availableCount: number | null;
     slots: number | null;
-  };
-  stt: { engines: SttEngine[] };
-  image: {
-    loaded: boolean | null;
-    model: string | null;
-    engine: string | null;
-    device: string | null;
   };
   telemetry: {
     backend: string | null;
@@ -518,108 +493,6 @@ function classifyText(
   return { capability: { status: 'ok', summary }, details };
 }
 
-const STT_ENGINES: ReadonlyArray<readonly [SttEngine['name'], string]> = [
-  ['transformers', 'Transformers'],
-  ['gguf', 'whisper.cpp'],
-  ['mtmd', 'llama.cpp'],
-];
-
-function classifyStt(
-  raw: ProbeRaw,
-  issues: ProbeIssue[],
-): { capability: Capability; engines: SttEngine[] } {
-  const route = raw.routes.stt;
-  if (!route) return { capability: NOT_CHECKED, engines: [] };
-  if (route.status === 404) {
-    issues.push({
-      capability: 'stt',
-      severity: 'info',
-      title: 'This Unsloth version has no speech-to-text API.',
-      hint: 'Update Unsloth on that machine to benchmark transcription.',
-    });
-    return { capability: { status: 'missing', summary: 'Not in this version' }, engines: [] };
-  }
-  const body = ok200(route);
-  if (!body) {
-    issues.push({
-      capability: 'stt',
-      severity: 'warning',
-      title: 'Could not read the speech-to-text status.',
-      hint: routeProblem(route),
-    });
-    return { capability: { status: 'error', summary: 'Status failed' }, engines: [] };
-  }
-
-  const engines: SttEngine[] = STT_ENGINES.map(([name, label]) => {
-    const engine = obj(body[name]);
-    const fallback = name === 'transformers';
-    return {
-      name,
-      label,
-      available: engine ? engine.available === true : fallback && body.available === true,
-      loadedModel: engine ? str(engine.loaded_model) : fallback ? str(body.loaded_model) : null,
-    };
-  });
-  const available = engines.filter((engine) => engine.available);
-  if (available.length === 0) {
-    issues.push({
-      capability: 'stt',
-      severity: 'info',
-      title: 'No speech-to-text engine is available on this machine.',
-      hint: 'Transcription benchmarks need one. Check the speech-to-text setup of Unsloth on that machine.',
-    });
-    return { capability: { status: 'missing', summary: 'No engine' }, engines };
-  }
-  if (!engines.some((engine) => engine.name === 'gguf' && engine.available)) {
-    issues.push({
-      capability: 'stt',
-      severity: 'info',
-      title: 'whisper.cpp is not installed on this machine.',
-      hint: "Whisper then runs on the slower Transformers engine. The whisper.cpp engine needs the whisper-server binary, which Unsloth's scripts/build_whisper_cpp.sh builds.",
-    });
-  }
-  return {
-    capability: { status: 'ok', summary: available.map((engine) => engine.label).join(', ') },
-    engines,
-  };
-}
-
-function classifyImage(
-  raw: ProbeRaw,
-  issues: ProbeIssue[],
-): { capability: Capability; details: ProbeReport['image'] } {
-  const details: ProbeReport['image'] = { loaded: null, model: null, engine: null, device: null };
-  const route = raw.routes.image;
-  if (!route) return { capability: NOT_CHECKED, details };
-  if (route.status === 404) {
-    issues.push({
-      capability: 'image',
-      severity: 'info',
-      title: 'This Unsloth version has no image generation API.',
-      hint: 'Update Unsloth on that machine to benchmark image generation.',
-    });
-    return { capability: { status: 'missing', summary: 'Not in this version' }, details };
-  }
-  const body = ok200(route);
-  if (!body) {
-    issues.push({
-      capability: 'image',
-      severity: 'warning',
-      title: 'Could not read the image generation status.',
-      hint: routeProblem(route),
-    });
-    return { capability: { status: 'error', summary: 'Status failed' }, details };
-  }
-  details.loaded = body.loaded === true;
-  details.model = details.loaded ? str(body.repo_id) : null;
-  details.engine = str(body.engine);
-  details.device = str(body.device);
-  const summary = details.loaded
-    ? `${details.model ? shortModelName(details.model) : 'A model'} loaded${details.engine ? ` · ${details.engine}` : ''}`
-    : 'No model loaded';
-  return { capability: { status: 'ok', summary }, details };
-}
-
 function classifyTelemetry(
   raw: ProbeRaw,
   issues: ProbeIssue[],
@@ -748,8 +621,6 @@ export function classifyProbe(raw: ProbeRaw): ProbeReport {
   const key = reachable.status === 'ok' ? classifyKey(raw, issues) : NOT_CHECKED;
   const keyOk = key.status === 'ok';
   const text = keyOk ? classifyText(raw, issues) : { capability: NOT_CHECKED, details: EMPTY_TEXT };
-  const stt = keyOk ? classifyStt(raw, issues) : { capability: NOT_CHECKED, engines: [] };
-  const image = keyOk ? classifyImage(raw, issues) : undefined;
   const telemetry = keyOk ? classifyTelemetry(raw, issues) : undefined;
 
   const overall = issues.some((i) => i.severity === 'error')
@@ -764,8 +635,6 @@ export function classifyProbe(raw: ProbeRaw): ProbeReport {
       reachable,
       key,
       text: text.capability,
-      stt: stt.capability,
-      image: image?.capability ?? NOT_CHECKED,
       telemetry: telemetry?.capability ?? NOT_CHECKED,
     },
     issues,
@@ -773,8 +642,6 @@ export function classifyProbe(raw: ProbeRaw): ProbeReport {
     platform: platformOf(raw),
     gpus: gpusOf(raw),
     text: { ...text.details },
-    stt: { engines: stt.engines },
-    image: image?.details ?? { loaded: null, model: null, engine: null, device: null },
     telemetry: telemetry?.details ?? {
       backend: null,
       devices: 0,
