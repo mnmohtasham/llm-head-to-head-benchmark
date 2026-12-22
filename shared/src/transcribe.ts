@@ -165,20 +165,29 @@ function trimApostrophes(word: string): string {
  * machine, so every step takes time in proportion to its length, whatever it holds.
  */
 export function normalizeForWer(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/[’‘]/g, "'")
-    .replace(/\d+(?:\.\d+)?/g, (number) => {
-      const [whole = '', fraction] = number.split('.');
-      const words = numberToWords(Number(whole));
-      if (fraction === undefined) return ` ${words} `;
-      const digits = fraction.split('').map((d) => numberToWords(Number(d)));
-      return ` ${words} point ${digits.join(' ')} `;
-    })
-    .replace(/[^a-z0-9'\s]/g, ' ')
-    .split(/\s+/)
-    .map(trimApostrophes)
-    .filter(Boolean);
+  return (
+    text
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/[’‘]/g, "'")
+      // 1,000 is one number, not a one and a zero.
+      .replace(/(?<=\d),(?=\d{3}(?!\d))/g, '')
+      .replace(/\d+(?:\.\d+)?/g, (number) => {
+        const [whole = '', fraction] = number.split('.');
+        const words = numberToWords(Number(whole));
+        if (fraction === undefined) return ` ${words} `;
+        const digits = fraction.split('').map((d) => numberToWords(Number(d)));
+        return ` ${words} point ${digits.join(' ')} `;
+      })
+      // Letters of every script count, not only a to z: without them a Russian or Greek
+      // transcript has no words at all and scores a perfect 0%.
+      .replace(/[^\p{L}\p{M}\p{N}'\s]/gu, ' ')
+      // Scripts written without spaces are compared sign by sign, as a character error rate.
+      .replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/gu, ' $& ')
+      .split(/\s+/)
+      .map(trimApostrophes)
+      .filter(Boolean)
+  );
 }
 
 /**
@@ -272,6 +281,15 @@ export interface WavInfo {
 
 /** Reads a RIFF/WAVE header, walking its chunks; null when the bytes are not a PCM WAV file. */
 export function parseWav(bytes: Uint8Array): WavInfo | null {
+  try {
+    return readWav(bytes);
+  } catch {
+    // A header cut off part way reads past the end of the bytes.
+    return null;
+  }
+}
+
+function readWav(bytes: Uint8Array): WavInfo | null {
   if (bytes.length < 12) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const tag = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));

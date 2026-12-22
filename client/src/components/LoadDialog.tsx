@@ -207,7 +207,13 @@ export function LoadDialog({
   // Until a model is picked, the last one loaded, else the first offered: the lists may arrive
   // after the dialog opens.
   const lastModel = options.find((o) => sameId(o.modelId, memory.lastModelId))?.modelId;
-  const modelId = pickedModel || lastModel || (options[0]?.modelId ?? '');
+  const offered = lastModel || (options[0]?.modelId ?? '');
+  // The first model offered stays the one shown: the order of the list changes as machines are
+  // ticked, and the model in the form must not change under the user with it.
+  const [firstOffered, setFirstOffered] = useState('');
+  if (!firstOffered && offered) setFirstOffered(offered);
+  const kept = options.some((o) => sameId(o.modelId, firstOffered)) ? firstOffered : '';
+  const modelId = pickedModel || kept || offered;
   const chosen = options.find((option) => sameId(option.modelId, modelId));
   const [pickedQuant, setPickedQuant] = useState<string | null>(null);
   // A quant the chosen model is not offered in falls back to its most common one.

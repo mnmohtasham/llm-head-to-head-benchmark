@@ -2739,6 +2739,25 @@ textarea {
   color: var(--error);
 }
 
+.preview-network {
+  padding: 8px 12px;
+  border-left: 3px solid var(--warn);
+  color: var(--warn);
+  font-size: 13px;
+}
+
+.preview-network p {
+  margin: 0 0 4px;
+}
+
+.preview-network ul {
+  margin: 0;
+  padding-left: 18px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
 .preview-errors {
   margin: 0;
   padding-left: 18px;
@@ -2766,4 +2785,72 @@ textarea {
 .link-button:disabled {
   color: var(--faint);
   cursor: default;
+}
+
+/* Whether a race ran under the standard conditions of its prompt. */
+.standard-note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.standard-note[data-standard='true'] {
+  color: var(--ok);
+}
+
+.suite-index {
+  margin-top: 16px;
+}
+
+.suite-standard-tag {
+  margin-right: 8px;
+  padding: 1px 6px;
+  border: 1px solid var(--ok);
+  border-radius: 4px;
+  color: var(--ok);
+  font-size: 12px;
+}
+
+.suite-index tr[data-comparable='true'] [data-testid='suite-score-comparable'] {
+  color: var(--ok);
+}
+
+.suite-index tr[data-comparable='false'] [data-testid='suite-score-comparable'] {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.pack-report {
+  margin-top: 16px;
+}
+
+.grade-mark[data-grade='pass'] {
+  color: var(--ok);
+}
+
+.grade-mark:not([data-grade='pass']) {
+  color: var(--error);
+}
+
+.grade-mark[data-grade='unavailable'] {
+  color: var(--muted);
+}
+
+.grade-line {
+  margin: 0 0 8px;
+  color: var(--error);
+}
+
+.grade-line.grade-pass {
+  color: var(--ok);
+}
+
+.grade-detail {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

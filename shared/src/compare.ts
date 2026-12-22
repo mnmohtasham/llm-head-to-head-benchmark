@@ -21,6 +21,14 @@ export interface MetricSpec {
   unit: MetricUnit;
   better: Better;
   pick: (run: RunView) => number | string | null | undefined;
+  /**
+   * A pass or fail a round, as 100 or 0: summed up by its average whatever the race's statistic,
+   * since the average of passes is the pass rate, and judged by a paired test on the rounds (the
+   * same problem for every machine) instead of the noise gate.
+   */
+  passFail?: boolean;
+  /** Left out of a race in which no run has it, such as a pass rate outside a graded test. */
+  optional?: boolean;
 }
 
 /** The metrics compared between machines, with which direction is better. */
@@ -141,6 +149,23 @@ export const METRICS: readonly MetricSpec[] = [
     unit: 'GB',
     better: null,
     pick: (r) => r.telemetry?.energy.peakVramGb ?? r.telemetry?.energy.peakRamGb,
+  },
+  {
+    key: 'pass',
+    label: 'Tests passed',
+    unit: '%',
+    better: 'higher',
+    passFail: true,
+    optional: true,
+    pick: (r) => (r.grade?.counted ? (r.grade.passed ? 100 : 0) : null),
+  },
+  {
+    key: 'codeScore',
+    label: 'Code check score',
+    unit: '%',
+    better: 'higher',
+    optional: true,
+    pick: (r) => r.codeCheck?.score,
   },
   {
     key: 'finish',

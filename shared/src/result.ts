@@ -3,7 +3,8 @@ import { metricKind, metricsFor, type MetricKind } from './compare';
 import { MACHINE_SERVERS } from './engines';
 import { scoreboard, setupTable } from './report';
 import { publicRun, publicSession, type StoredSession } from './session';
-import { sessionStats, statisticOf } from './stats';
+import { kvCacheSetting, runStandardDeviations, STANDARD_VERSION } from './standard';
+import { runsOf, sessionStats, statisticOf } from './stats';
 
 /**
  * The public result file: one finished race, with every measurement Model Duel took, in a stable,
@@ -65,6 +66,10 @@ const runSchema = z.object({
     .nullable(),
   /** Every streamed event of a text run, compact: `[ms, read, 'r' | 'c', text]` or `[ms, read, event]`. */
   events: looseObject.nullable(),
+  /** A graded pack's round: the problem and how the answer did against its hidden tests. */
+  grade: looseObject.nullable().optional(),
+  /** The code check's score of an answer with code. */
+  codeCheck: looseObject.nullable().optional(),
 });
 
 const roundSchema = z.object({
@@ -150,6 +155,21 @@ export const resultSchema = z.object({
       }),
       /** The exact request body the machine received, without keys. */
       request: looseObject.nullable(),
+      /**
+       * Text races: whether this machine's run was a standard test under the given version of the
+       * standard conditions, and what kept it from being one. Null for the other workloads; absent
+       * in files from before Model Duel 2.6.
+       */
+      standard: z
+        .object({
+          version: z.number().int(),
+          met: z.boolean(),
+          deviations: z.array(z.string()),
+          /** The KV cache, a setting of the test: `q4_0`, `MLX 8-bit`…; null for the default. */
+          kvCache: z.string().nullable(),
+        })
+        .nullable()
+        .optional(),
       /** The setup table as the report shows it, with the settings that differ marked. */
       setup: z.array(
         z.object({ key: z.string(), label: z.string(), value: z.string(), differs: z.boolean() }),
@@ -175,7 +195,9 @@ export const resultSchema = z.object({
           leader: z.number().int().nullable(),
           runnerUp: z.number().int().nullable(),
           ratio: nullableNumber,
-          reason: z.enum(['ranges', 'gap']).nullable(),
+          reason: z.enum(['ranges', 'gap', 'test']).nullable(),
+          /** For a pass-or-fail metric: the paired test's p-value. */
+          p: nullableNumber.optional(),
         }),
       }),
     ),
@@ -211,11 +233,14 @@ export function canonicalJson(value: unknown): string {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
 }
 
-const HOME = /(\/home\/|\/Users\/|[A-Za-z]:\\Users\\)[^/\\\s"']+/g;
+// A macOS or Windows account name may hold spaces, so there it runs to the next separator.
+const HOME =
+  /(?:\/Users\/|[A-Za-z]:\\Users\\)[^/\\"'\n]+(?=[/\\])|(?:\/home\/|\/Users\/|[A-Za-z]:\\Users\\)[^/\\\s"']+/g;
 const URL_OR_ADDRESS =
   /\bhttps?:\/\/[^\s"'<>)]+|\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b|\[[0-9a-f:]+\](?::\d+)?/gi;
 /** API keys a provider might echo in an error, even masked. */
-const API_KEY = /\b(?:sk-(?:ant-|proj-|unsloth-)?[\w*.…-]{6,}|AIza[\w-]{20,})/g;
+const API_KEY =
+  /\b(?:sk-(?:ant-|proj-|unsloth-)?[\w*.…-]{6,}|AIza[\w-]{20,}|(?:hf|gsk|ghp|gho)_[\w*.…-]{8,}|xai-[\w*.…-]{8,})|\bBearer\s+[\w*.…~+/=-]{8,}/g;
 const ABSOLUTE_PATH = /(?:^|(?<=[\s="'(]))(?:\/[\w.@+-]+){2,}/g;
 const WINDOWS_PATH = /(?:^|(?<=[\s="'(]))[A-Za-z]:\\(?:[^\\\s"'<>|]+\\)*[^\\\s"'<>|]*/g;
 
@@ -233,7 +258,8 @@ export function redactText(text: string, hosts: readonly string[] = []): string 
     .replace(WINDOWS_PATH, (path) => `<path>\\${path.split('\\').pop() ?? ''}`);
   for (const host of hosts) {
     const escaped = host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    out = out.replace(new RegExp(`(?<![\\w.-])${escaped}(?::\\d+)?(?![\\w-])`, 'g'), '<address>');
+    // Host names are written in either case.
+    out = out.replace(new RegExp(`(?<![\\w.-])${escaped}(?::\\d+)?(?![\\w-])`, 'gi'), '<address>');
   }
   return out;
 }
@@ -275,6 +301,22 @@ export function redactDeep<T>(value: T, hosts: readonly string[] = []): T {
     ) as T;
   }
   return value;
+}
+
+/**
+ * A run's raw events for a public file. What the model wrote stays as it is; everything else a
+ * server sent, an error message with a path or an address in it for one, is redacted like the
+ * run's own error.
+ */
+function redactEvents(raw: unknown, hosts: readonly string[]): Record<string, unknown> | null {
+  const copy = asObject(raw);
+  if (!copy || !Array.isArray(copy.events)) return copy;
+  copy.events = copy.events.map((event: unknown) =>
+    Array.isArray(event) && event.length === 3
+      ? [event[0], event[1], redactDeep(event[2] as unknown, hosts)]
+      : event,
+  );
+  return copy;
 }
 
 const asObject = (value: unknown): Record<string, unknown> | null =>
@@ -344,12 +386,30 @@ export function buildResult(
       text: text ? { reasoning: run.reasoning, answer: run.answer } : null,
       telemetry: asObject(run.telemetry),
       timeline: run.timeline,
-      events: asObject(run.raw),
+      events: redactEvents(run.raw, hosts),
+      grade: run.grade ? redactDeep(asObject(run.grade), hosts) : null,
+      codeCheck: run.codeCheck ? asObject(run.codeCheck) : null,
     })),
   });
 
   const stats = sessionStats(view);
   const byMachine = (id: string | null) => index(id);
+  const standardOf = (machineId: string, p: (typeof session.provenance)[number] | null) => {
+    if (session.workload !== 'text') return null;
+    const local = !p?.cloud;
+    const deviations = runStandardDeviations(
+      session.config,
+      session.plan,
+      local ? p?.statusBefore : null,
+      local ? runsOf(view, machineId) : [],
+    ).map((text) => redactText(text, hosts));
+    return {
+      version: STANDARD_VERSION,
+      met: deviations.length === 0,
+      deviations,
+      kvCache: local ? kvCacheSetting(p?.statusBefore) : null,
+    };
+  };
   return {
     format: RESULT_FORMAT,
     formatVersion: RESULT_FORMAT_VERSION,
@@ -405,6 +465,7 @@ export function buildResult(
           hosts,
         ),
         request: p?.request ? redactDeep(asObject(p.request), hosts) : null,
+        standard: standardOf(machine.id, p),
         setup: setup.rows
           .filter((row) => row.key !== 'address' && row.key !== 'notes')
           .map((row) => ({
@@ -429,7 +490,14 @@ export function buildResult(
       stats: stats.map((row) => ({
         key: row.key,
         machines: row.summaries.map((s) => ({ ...s })),
-        verdict: { ...row.verdict },
+        // A gap against zero has no ratio a file can hold.
+        verdict: {
+          ...row.verdict,
+          ratio:
+            row.verdict.ratio !== null && Number.isFinite(row.verdict.ratio)
+              ? row.verdict.ratio
+              : null,
+        },
       })),
       scoreboard: scoreboard(view).map((line) => ({
         key: line.key,

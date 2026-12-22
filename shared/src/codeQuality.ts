@@ -18,14 +18,15 @@ export function codeBlocks(answer: string): CodeBlock[] {
   const blocks: CodeBlock[] = [];
   let open: { fence: string; lang: string; lines: string[] } | null = null;
   for (const line of answer.split('\n')) {
-    const fence = /^ {0,3}(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/.exec(line.replace(/\r$/, ''));
+    // An opening fence may say more than a language: ```js title="a.js", ```html:index.html.
+    const fence = /^ {0,3}(`{3,}|~{3,})[ \t]*([\w+#-]*)([^`]*)$/.exec(line.replace(/\r$/, ''));
     if (!open) {
       if (fence)
         open = { fence: fence[1] ?? '```', lang: (fence[2] ?? '').toLowerCase(), lines: [] };
       continue;
     }
-    // A fence closes on the same character, at least as long, with no language tag.
-    if (fence && !fence[2] && (fence[1] ?? '').startsWith(open.fence)) {
+    // A fence closes on the same character, at least as long, with nothing after it.
+    if (fence && !fence[2] && !(fence[3] ?? '').trim() && (fence[1] ?? '').startsWith(open.fence)) {
       blocks.push({ lang: open.lang, code: open.lines.join('\n'), closed: true });
       open = null;
       continue;
@@ -219,7 +220,8 @@ export function scanJs(code: string): JsScan {
       const before = lastCode();
       const regex =
         before.char === '' ||
-        '(,=:[!&|?{};+-*%<>~^'.includes(before.char) ||
+        // Not after < or >: there a slash is far more often a closing tag or a division.
+        '(,=:[!&|?{};+-*%~^'.includes(before.char) ||
         REGEX_AFTER_WORD.has(before.word);
       out.push('/');
       i += 1;
@@ -289,8 +291,18 @@ interface Shape {
   maxDepth: number;
 }
 
-const FUNCTION_OPEN =
-  /(?:\bfunction\b\s*\*?\s*[\w$]*\s*\([^()]*(?:\([^()]*\)[^()]*)*\)\s*\{|=>\s*\{|^[ \t]*(?:(?:async|static|get|set)\s+)*\*?\s*(?!(?:if|for|while|switch|catch|with|function|return)\b)[\w$#]+\s*\([^()]*(?:\([^()]*\)[^()]*)*\)\s*\{)/gm;
+// Blanks are matched within a line and never by two runs side by side, and the arguments are
+// bounded: on a page of blank lines or one long comment an open-ended pattern takes seconds.
+const ARGS = String.raw`\([^()]{0,2000}(?:\([^()]{0,2000}\)[^()]{0,2000}){0,20}\)`;
+const TO_BRACE = String.raw`[ \t]*(?:\n[ \t]*)?\{`;
+const FUNCTION_OPEN = new RegExp(
+  [
+    String.raw`\bfunction\b(?:[ \t]*\*)?[ \t]*[\w$]*[ \t]*${ARGS}${TO_BRACE}`,
+    String.raw`=>${TO_BRACE}`,
+    String.raw`^[ \t]*(?:(?:async|static|get|set)[ \t]+)*\*?(?!(?:if|for|while|switch|catch|with|function|return)\b)[\w$#]+[ \t]*${ARGS}${TO_BRACE}`,
+  ].join('|'),
+  'gm',
+);
 
 /** Counts functions, the longest one in lines, and the deepest nesting of braces, in masked code. */
 function shapeOf(masked: string): Shape {
@@ -364,16 +376,37 @@ export interface CodeReport {
 
 /** Phrases a model leaves where code should be. */
 const PLACEHOLDER =
-  /\bTODO\b|\bFIXME\b|\bXXX\b|simplified for brevity|omitted for brevity|for brevity|rest of (?:the |your )?(?:code|implementation|logic|file)|add more here|implement(?:ation)? (?:this|here|later|goes here)|your code here|same as (?:before|above)|(?:\/\/|\/\*|<!--|#)\s*\.\.\.|\.\.\.\s*(?:existing|rest|remaining|other|more)\b/i;
+  /(?:\/\/|\/\*|<!--|#|^\s*\*)[^\n]*\b(?:TODO|FIXME|XXX)\b|simplified for brevity|omitted for brevity|for brevity|rest of (?:the |your )?(?:code|implementation|logic|file)|add more here|implement(?:ation)? (?:this|here|later|goes here)|your code here|same as (?:before|above)|(?:\/\/|\/\*|<!--|#)\s*\.\.\.|\.\.\.\s*(?:existing|remaining|rest of|other|more)\s+(?:the\s+)?(?:code|logic|implementation|functions?|methods?|styles?|markup)\b/i;
 
-/** Every address a page loads from the network. */
+const URL_HERE = String.raw`((?:https?:)?\/\/[^\s"'\`()<>]+)`;
+/** Where an address is fetched from; a link to click or an address in a comment is not a load. */
+const LOADS: readonly RegExp[] = [
+  new RegExp(String.raw`\bsrc(?:set)?\s*=\s*["']?\s*${URL_HERE}`, 'gi'),
+  new RegExp(String.raw`<link\b[^>]*?\bhref\s*=\s*["']?\s*${URL_HERE}`, 'gi'),
+  new RegExp(String.raw`\b(?:from|import)\s*\(?\s*["'\`]${URL_HERE}`, 'gi'),
+  new RegExp(String.raw`\burl\(\s*["']?${URL_HERE}`, 'gi'),
+  new RegExp(
+    String.raw`\b(?:fetch|importScripts|Worker|load|loadAsync|open|EventSource|WebSocket)\s*\(\s*(?:["'][A-Z]+["']\s*,\s*)?["'\`]${URL_HERE}`,
+    'gi',
+  ),
+];
+
+/** Every address a page loads from the network, comments left out. */
 export function externalUrls(html: string): string[] {
+  const text = withoutComments(html);
   const found = new Set<string>();
-  for (const match of html.matchAll(/["'(]\s*((?:https?:)?\/\/[^\s"'()<>]+)/gi)) {
-    const url = match[1] ?? '';
+  const add = (url: string) => {
     // A namespace is an address that is never fetched.
-    if (/^https?:\/\/www\.w3\.org\//i.test(url)) continue;
-    found.add(url);
+    if (!/^https?:\/\/www\.w3\.org\//i.test(url)) found.add(url);
+  };
+  for (const pattern of LOADS) {
+    for (const match of text.matchAll(pattern)) add(match[1] ?? '');
+  }
+  // Every address in an import map is one the page may load.
+  for (const map of text.matchAll(/<script\b[^>]*importmap[^>]*>([\s\S]*?)(?:<\/script\s*>|$)/gi)) {
+    for (const match of (map[1] ?? '').matchAll(new RegExp(String.raw`["']${URL_HERE}`, 'gi'))) {
+      add(match[1] ?? '');
+    }
   }
   return [...found];
 }
@@ -408,7 +441,9 @@ const has =
  */
 const ISLAND_TASK: Task = {
   id: 'island',
-  allowed: /three@0\.160\.\d+\//,
+  // From a CDN the preview allows, not from any address with the version in its path.
+  allowed:
+    /^(?:https?:)?\/\/(?:cdn\.jsdelivr\.net|unpkg\.com|esm\.sh|cdnjs\.cloudflare\.com|ga\.jspm\.io|cdn\.skypack\.dev)\/[^?#]*three@0\.160\.\d+(?:\/|$)/i,
   allowedText: 'Three.js 0.160',
   brief: [
     {
@@ -695,17 +730,6 @@ export function checkCode(answer: string, options: CheckOptions = {}): CodeRepor
           ? 'The document runs to its closing </html>.'
           : 'Every code block is closed.',
   );
-  if (scan) {
-    add(
-      'delivery',
-      'balanced',
-      'Brackets match',
-      scan.unbalanced ? 'fail' : 'pass',
-      scan.unbalanced
-        ? `In the script, ${scan.unbalanced}.`
-        : 'Every bracket, string and comment in the script closes.',
-    );
-  }
   // Only plain JavaScript is read: the parser knows no TypeScript or JSX.
   const plainJs = language !== null && ['js', 'javascript', 'mjs', 'cjs'].includes(language);
   const faults = page
@@ -716,6 +740,21 @@ export function checkCode(answer: string, options: CheckOptions = {}): CodeRepor
           return fault ? [fault] : [];
         })
       : null;
+  // The scanner guesses where a regular expression starts and knows no JSX. Where the parser read
+  // the script to its end, the brackets match whatever the scanner made of it; JSX is not judged.
+  const jsx = language === 'jsx' || language === 'tsx';
+  const unbalanced = faults?.length === 0 || jsx ? null : (scan?.unbalanced ?? null);
+  if (scan && !jsx) {
+    add(
+      'delivery',
+      'balanced',
+      'Brackets match',
+      unbalanced ? 'fail' : 'pass',
+      unbalanced
+        ? `In the script, ${unbalanced}.`
+        : 'Every bracket, string and comment in the script closes.',
+    );
+  }
   if (faults) {
     add(
       'delivery',
@@ -853,6 +892,21 @@ export function checkCode(answer: string, options: CheckOptions = {}): CodeRepor
   };
 }
 
+/**
+ * The module CDNs a previewed page may load scripts from, each with a file that is known to be
+ * there: when a page cannot load a library, the preview fetches that file to tell a CDN it cannot
+ * reach (the network's fault) from an address that is wrong (the model's). Same-host redirects
+ * only, since the sandbox lets a page reach nothing but these hosts.
+ */
+export const PREVIEW_CDNS: Readonly<Record<string, string>> = {
+  'cdn.jsdelivr.net': '/npm/three@0.160.0/build/three.module.js',
+  'unpkg.com': '/three@0.160.0/build/three.module.js',
+  'esm.sh': '/three@0.160.0/build/three.module.js',
+  'cdnjs.cloudflare.com': '/ajax/libs/three.js/0.160.0/three.module.min.js',
+  'ga.jspm.io': '/npm:three@0.160.0/build/three.module.js',
+  'cdn.skypack.dev': '/three@0.160.0',
+};
+
 /** The name the preview's messages carry, so the page can tell them from anything else. */
 export const PREVIEW_SOURCE = 'model-duel-preview';
 /** The name of the messages the page sends into a preview. */
@@ -865,6 +919,11 @@ export interface PreviewStatus {
   warnCount: number;
   /** The first few error messages. */
   errors: string[];
+  /**
+   * Files the page could not load because this browser could not reach the CDN at all: the
+   * network's fault, not the model's, so they are not in the error count.
+   */
+  network: string[];
   /** Frames drawn in the last second. */
   fps: number;
   /** The page has a canvas with a size. */
@@ -878,24 +937,49 @@ export interface PreviewStatus {
  * Runs inside the preview, before the model's own code: counts errors and frames, reports them to
  * the page around it, and presses the Day or Night button when asked. Plain old JavaScript, since
  * it must run whatever the model's page does next.
+ *
+ * It goes into the page as one line (PREVIEW_SHIM), so it holds no line comment and ends every
+ * statement with a semicolon.
  */
-export const PREVIEW_SHIM = `(function () {
+const SHIM_SOURCE = `(function () {
   var alone = window.parent === window;
   var SOURCE = ${JSON.stringify(PREVIEW_SOURCE)};
   var COMMAND = ${JSON.stringify(PREVIEW_COMMAND)};
+  var CDNS = ${JSON.stringify(PREVIEW_CDNS)};
   var errors = [], errorCount = 0, warnCount = 0, frames = 0, fps = 0;
+  var network = [], probed = {};
   function text(value) {
     try {
       if (value && value.stack && value.message) return String(value.message);
       return typeof value === 'string' ? value : String(value);
     } catch (e) { return 'unreadable value'; }
   }
+  /* A browser extension, MetaMask say, runs scripts of its own in every frame, this one included:
+     what they throw or log is not the page's. Only the frame where it starts counts, since an
+     extension that wraps a timer also shows in the stack of the page's own errors. */
+  function foreign(where) {
+    where = String(where || '');
+    return where.indexOf('-extension://') !== -1 || where.indexOf('webkit-masked-url:') !== -1;
+  }
+  function frameOf(stack, skip) {
+    var lines = String(stack || '').split('\\n'), found = 0;
+    for (var i = 0; i < lines.length; i += 1) {
+      if (/:\\d+:\\d+\\)?\\s*$/.test(lines[i]) && found++ === skip) return lines[i];
+    }
+    return '';
+  }
+  function thrownByExtension(value) {
+    try { return !!value && foreign(frameOf(value.stack, 0) || value.fileName); } catch (e) { return false; }
+  }
+  function calledByExtension() {
+    try { return foreign(frameOf(new Error().stack, 2)); } catch (e) { return false; }
+  }
   function fail(message) {
     errorCount += 1;
     if (errors.length < 5) errors.push(String(message).slice(0, 240));
     if (alone) banner();
   }
-  // Opened in a tab of its own there is no page around to show the errors, so they go on top.
+  /* Opened in a tab of its own there is no page around to show the errors, so they go on top. */
   function banner() {
     var box = document.getElementById('model-duel-errors');
     if (!box) {
@@ -908,27 +992,120 @@ export const PREVIEW_SHIM = `(function () {
         'border:1px solid #ef7d6d;font:13px/1.5 system-ui,sans-serif;white-space:pre-wrap;';
       document.body.appendChild(box);
     }
-    box.textContent = 'Model Duel: this page reported ' + errorCount +
-      (errorCount === 1 ? ' error' : ' errors') + '.\\n' + errors.join('\\n');
+    var parts = [];
+    if (errorCount > 0) {
+      parts.push('Model Duel: this page reported ' + errorCount +
+        (errorCount === 1 ? ' error' : ' errors') + '.\\n' + errors.join('\\n'));
+    }
+    if (network.length > 0) {
+      parts.push('Model Duel: a network problem, not counted against the model.\\n' + network.join('\\n'));
+    }
+    box.textContent = parts.join('\\n\\n');
   }
   window.addEventListener('error', function (event) {
     var el = event.target;
-    if (el && el !== window && (el.src || el.href)) fail('Could not load ' + (el.src || el.href));
-    else fail((event.message || 'Error') + (event.lineno ? ' (line ' + event.lineno + ')' : ''));
+    var url = el && el !== window ? el.src || el.href || '' : '';
+    if (url) {
+      if (!foreign(url)) loadFailed([url]);
+    } else if (el && el !== window && String(el.tagName).toUpperCase() === 'SCRIPT') {
+      /* A module script whose imports did not load: the event names no file, so find them. */
+      loadFailed(importsOf(el.textContent || ''));
+    } else if (!foreign(event.filename) && !thrownByExtension(event.error)) {
+      fail((event.message || 'Error') + place(event.filename, event.lineno));
+    }
   }, true);
+  /* A file that did not load is the model's fault when its address is wrong, and the network's
+     when this browser cannot reach the CDN at all: fetch the file, and if that fails, a file the
+     CDN is known to hold. Only a CDN out of reach is left out of the count. */
+  function loadFailed(urls) {
+    var fresh = [];
+    for (var i = 0; i < urls.length; i += 1) {
+      if (!probed[urls[i]] && !foreign(urls[i])) { probed[urls[i]] = true; fresh.push(urls[i]); }
+    }
+    if (urls.length === 0) { fail('A module script could not load what it imports'); return; }
+    if (fresh.length === 0) return;
+    Promise.all(fresh.map(probe)).then(function (results) {
+      var bad = results.filter(function (result) { return result.kind !== 'ok'; });
+      if (bad.length === 0) {
+        fail(fresh.length === 1 ? 'Could not load ' + fresh[0] : 'A module script could not load what it imports');
+      }
+      for (var j = 0; j < bad.length; j += 1) judge(bad[j]);
+    });
+  }
+  function probe(url) {
+    var host = '';
+    try { host = new URL(url).hostname; } catch (e) { host = ''; }
+    if (!Object.prototype.hasOwnProperty.call(CDNS, host)) return Promise.resolve({ url: url, kind: 'failed' });
+    return fetch(url).then(function (response) {
+      return { url: url, kind: response.ok ? 'ok' : 'missing', status: response.status };
+    }, function () {
+      return fetch('https://' + host + CDNS[host], { method: 'HEAD', cache: 'no-store' }).then(
+        function () { return { url: url, kind: 'failed' }; },
+        function () { return { url: url, kind: 'offline', host: host }; });
+    });
+  }
+  function judge(result) {
+    if (result.kind === 'missing') {
+      fail('Could not load ' + result.url + ' (HTTP ' + result.status + ': no such file)');
+    } else if (result.kind === 'offline') {
+      if (network.length < 5) {
+        network.push(('Could not reach ' + result.host + ' from this browser, so ' + result.url +
+          ' did not load').slice(0, 240));
+      }
+      if (alone) banner();
+    } else {
+      fail('Could not load ' + result.url);
+    }
+  }
+  /* The files a module script imports, through the page's import map. */
+  function importsOf(code) {
+    var map = {}, found = [], seen = {}, match;
+    try {
+      map = JSON.parse(document.querySelector('script[type="importmap"]').textContent).imports || {};
+    } catch (e) { map = {}; }
+    var pattern = /(?:\\bfrom|\\bimport)\\s*\\(?\\s*(['"])([^'"\\n]+)\\1/g;
+    while ((match = pattern.exec(code))) {
+      var url = resolve(match[2], map);
+      if (url && !seen[url]) { seen[url] = true; found.push(url); }
+    }
+    return found;
+  }
+  function resolve(spec, map) {
+    var best = '';
+    if (Object.prototype.hasOwnProperty.call(map, spec)) {
+      spec = map[spec];
+    } else {
+      for (var key in map) {
+        if (key.charAt(key.length - 1) === '/' && spec.indexOf(key) === 0 && key.length > best.length) best = key;
+      }
+      if (best) spec = map[best] + spec.slice(best.length);
+      else if (!/^(?:[a-z]+:|\\/|\\.)/i.test(spec)) return '';
+    }
+    try { return new URL(spec, String(window.location.href)).href; } catch (e) { return ''; }
+  }
+  /* A line in the page is a line of the file the model wrote; a line in a library it loaded is
+     named with the library's file, so line 27522 of three.module.js is not taken for the page's. */
+  function place(file, line) {
+    if (!line) return '';
+    var page = String((window.location && window.location.href) || '').split('#')[0];
+    file = String(file || '').split('#')[0];
+    if (!file || file === page) return ' (line ' + line + ')';
+    return ' (' + (file.split('?')[0].split('/').pop() || file) + ', line ' + line + ')';
+  }
   window.addEventListener('unhandledrejection', function (event) {
-    fail('Unhandled rejection: ' + text(event.reason));
+    if (!thrownByExtension(event.reason)) fail('Unhandled rejection: ' + text(event.reason));
   });
   document.addEventListener('securitypolicyviolation', function (event) {
+    if (foreign(event.blockedURI) || foreign(event.sourceFile)) return;
     fail('Blocked by the preview sandbox: ' + (event.blockedURI || event.violatedDirective));
   });
   var realError = console.error, realWarn = console.warn;
   console.error = function () {
-    fail(Array.prototype.map.call(arguments, text).join(' '));
+    if (!calledByExtension()) fail(Array.prototype.map.call(arguments, text).join(' '));
     return realError.apply(console, arguments);
   };
   console.warn = function () {
-    warnCount += 1;
+    if (!calledByExtension()) warnCount += 1;
     return realWarn.apply(console, arguments);
   };
   function control(mode) {
@@ -949,7 +1126,8 @@ export const PREVIEW_SHIM = `(function () {
   function report() {
     var canvas = document.querySelector('canvas');
     post({
-      type: 'status', errorCount: errorCount, warnCount: warnCount, errors: errors, fps: fps,
+      type: 'status', errorCount: errorCount, warnCount: warnCount, errors: errors,
+      network: network, fps: fps,
       canvas: !!(canvas && canvas.width > 0 && canvas.height > 0),
       day: !!control('day'), night: !!control('night')
     });
@@ -967,6 +1145,12 @@ export const PREVIEW_SHIM = `(function () {
     post({ type: 'mode', mode: data.mode, ok: !!el });
   });
 })();`;
+
+/**
+ * The shim as it goes into a page: on one line, the line of the page's <head>, so every line of the
+ * page keeps its number and an error on line 669 is on line 669 of the file the model wrote.
+ */
+export const PREVIEW_SHIM = SHIM_SOURCE.replace(/\n\s*/g, ' ');
 
 /** The page a preview frame loads: the model's HTML with the shim as its first script. */
 export function previewDocument(html: string): string {
@@ -995,15 +1179,18 @@ export function parsePreviewStatus(data: unknown): PreviewStatus | null {
     typeof value === 'number' && Number.isFinite(value)
       ? Math.min(max, Math.max(0, Math.round(value)))
       : 0;
-  return {
-    errorCount: count(message.errorCount, 1_000_000),
-    warnCount: count(message.warnCount, 1_000_000),
-    errors: Array.isArray(message.errors)
-      ? message.errors
+  const texts = (value: unknown) =>
+    Array.isArray(value)
+      ? value
           .filter((entry): entry is string => typeof entry === 'string')
           .slice(0, 5)
           .map((entry) => entry.slice(0, 240))
-      : [],
+      : [];
+  return {
+    errorCount: count(message.errorCount, 1_000_000),
+    warnCount: count(message.warnCount, 1_000_000),
+    errors: texts(message.errors),
+    network: texts(message.network),
     fps: count(message.fps, 1000),
     canvas: message.canvas === true,
     day: message.day === true,

@@ -62,11 +62,20 @@ export interface LabeledVote {
 export function labelVotes(
   session: Pick<SessionView, 'provenance'> & { votes: Vote[] },
 ): LabeledVote[] {
-  return session.votes.map((vote) => ({
-    leftModel: modelLabel(session as SessionView, vote.left),
-    rightModel: modelLabel(session as SessionView, vote.right),
-    choice: vote.choice,
-  }));
+  return session.votes.map((vote) => {
+    const left = modelLabel(session as SessionView, vote.left);
+    const right = modelLabel(session as SessionView, vote.right);
+    // Two machines with the same model are told apart by name, or every vote would count for
+    // one side of "the model against itself".
+    const name = (id: string) =>
+      (session as Partial<SessionView>).machines?.find((m) => m.id === id)?.name ?? id;
+    const same = left === right;
+    return {
+      leftModel: same ? `${left} on ${name(vote.left)}` : left,
+      rightModel: same ? `${right} on ${name(vote.right)}` : right,
+      choice: vote.choice,
+    };
+  });
 }
 
 export interface PairTally {

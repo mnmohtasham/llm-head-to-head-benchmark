@@ -184,6 +184,7 @@ export function makeDeviceRun(over: Partial<DeviceRun> = {}): DeviceRun {
     prefill: 'cold',
     thinking: 'off',
     maxTokens: 512,
+    standardDiff: ['Max tokens 512, where the standard is 256'],
     concurrency: null,
     settings: null,
     metrics: { decode: 55, decodeServer: 57, ttft: 160, ttftServer: 150, finish: 'stop ×3' },

@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks';
 import {
   abbaOrder,
+  checkCode,
+  isPack,
+  BUSY_MIN_SETTLE_MS,
+  busyFlags,
   chatRequestBody,
   compactEvents,
   RAW_EVENT_BUDGET,
@@ -53,6 +57,7 @@ import {
   type ClientMetrics,
   type LiveMetrics,
   type MachineProvenance,
+  type RoundFlag,
   type RoundView,
   type RunDelta,
   type RunView,
@@ -103,6 +108,9 @@ import {
 import type { SessionStore } from './session-store';
 import type { MachineStore, StoredMachine } from './store';
 import type { TelemetryHub } from './telemetry';
+import type { CodeGrader } from './grader';
+import { gradeAnswer } from './grading';
+import { packRounds, roundConfig } from './packs';
 
 export interface RunTimings {
   idleTimeoutMs: number;
@@ -326,6 +334,11 @@ export class SessionManager {
   private readonly recent = new Map<string, SessionView>();
   /** Set when the app stops, so nothing slow starts after the races are cancelled. */
   private closing = false;
+  /** Settles when the app stops, so a wait of minutes, such as a model reload, is given up. */
+  private stopWaiting: () => void = () => undefined;
+  private readonly stopped = new Promise<void>((resolve) => {
+    this.stopWaiting = resolve;
+  });
   /** Changes to finished races (votes, the statistic), one at a time per race. */
   private readonly edits = new Map<string, Promise<unknown>>();
 
@@ -344,6 +357,8 @@ export class SessionManager {
       results: ResultStore;
       /** Loads a machine's chat model again with the settings it had; for image races. */
       restoreText: (machine: StoredMachine, status: ModelStatus) => Promise<RestoreOutcome>;
+      /** Runs a graded pack's answers against their problems' tests. */
+      grader: CodeGrader;
     },
   ) {}
 
@@ -435,7 +450,11 @@ export class SessionManager {
       finishedAt: null,
       state: 'running',
       error: null,
-      plan: { ...request.plan },
+      // A graded pack asks one problem a round, so it has a round for every problem.
+      plan:
+        request.workload === 'text' && isPack(request.config.preset)
+          ? { ...request.plan, rounds: packRounds(request.config.preset) }
+          : { ...request.plan },
       machines: machines.map((m) => ({
         id: m.id,
         name: m.name,
@@ -477,6 +496,8 @@ export class SessionManager {
     this.active.set(id, entry);
     entry.done = this.execute(entry).catch(async (error: unknown) => {
       this.deps.log.error({ err: error, sessionId: id }, 'race stopped by an error');
+      // Whatever was still asking a machine for something stops with the race.
+      entry.controller.abort();
       await this.finishSession(
         entry,
         'failed',
@@ -597,6 +618,11 @@ export class SessionManager {
 
   /** Deletes a finished session. */
   async remove(id: string): Promise<'deleted' | 'running' | 'missing'> {
+    // After any vote or change of statistic still being saved, which would write the file back.
+    return this.edit(id, () => this.applyRemove(id));
+  }
+
+  private async applyRemove(id: string): Promise<'deleted' | 'running' | 'missing'> {
     const entry = this.active.get(id);
     if (entry) {
       if (entry.session.finishedAt === null) return 'running';
@@ -622,6 +648,7 @@ export class SessionManager {
 
   async close(): Promise<void> {
     this.closing = true;
+    this.stopWaiting();
     const entries = [...this.active.values()];
     for (const entry of entries) entry.controller.abort();
     await Promise.allSettled(entries.map((entry) => entry.done));
@@ -911,8 +938,69 @@ export class SessionManager {
     );
   }
 
-  /** Lines each run up with the samples taken around it, and adds up its energy. */
   /**
+   * What the answers of a finished round are worth: the code check's score of any answer with code,
+   * and for a graded pack, each answer run against its problem's hidden tests. Between rounds, so
+   * nothing it does falls inside a measurement; the sandbox is a process of its own.
+   */
+  private async judgeRound(entry: ActiveSession, view: StoredRound, index: number) {
+    const { session } = entry;
+    if (session.workload !== 'text' || session.config.mode === 'throughput') return;
+    const pack = isPack(session.config.preset) ? session.config.preset : null;
+    for (const run of view.runs) {
+      if (run.state !== 'done') continue;
+      const report = checkCode(run.answer, {
+        prompt: session.config.prompt,
+        cutOff: run.client?.finishReason === 'length',
+      });
+      if (report.score !== null && report.scores) {
+        run.codeCheck = {
+          score: report.score,
+          delivery: report.scores.delivery,
+          craft: report.scores.craft,
+          brief: report.brief ? report.brief.filter((item) => item.met).length : null,
+          briefTotal: report.brief ? report.brief.length : null,
+        };
+      }
+      if (pack) {
+        try {
+          run.grade = await gradeAnswer(this.deps.grader, pack, index, run.answer);
+        } catch (error) {
+          this.deps.log.warn({ err: error, sessionId: session.id }, 'could not grade an answer');
+        }
+      }
+    }
+  }
+
+  /**
+   * Machines whose GPU was busy in the pause before their request, from the telemetry taken in
+   * that pause; nothing when telemetry is off or there was no pause long enough to read.
+   */
+  private busyFlagsOf(entry: ActiveSession, view: StoredRound, index: number): RoundFlag[] {
+    const { plan, telemetry } = entry.session;
+    if (!telemetry.enabled || plan.settleMs < BUSY_MIN_SETTLE_MS) return [];
+    if (index === 0 && !plan.warmup) return [];
+    return busyFlags(
+      view.runs
+        .filter((run) => run.requestedAtMs !== null)
+        .map((run) => {
+          const at = run.requestedAtMs ?? 0;
+          return {
+            machineId: run.machineId,
+            name: run.machineName,
+            // The first half second of the pause can still read the round before.
+            samples: this.deps.telemetry.samplesBetween(
+              run.machineId,
+              at - plan.settleMs + 500,
+              at - 100,
+            ),
+          };
+        }),
+    );
+  }
+
+  /**
+   * Lines each run up with the samples taken around it. Called after every round, so a long race
    * Lines each run up with the samples taken around it. Called after every round, so a long race
    * keeps its early rounds' readings (the buffer holds three hours) and a crash keeps the rounds
    * already saved; a run whose window after it has not passed yet is done again later.
@@ -971,10 +1059,19 @@ export class SessionManager {
     await Promise.all(
       targets.map(async ({ machine, provenance }) => {
         try {
-          provenance.restore = await this.deps.restoreText(
-            machine,
-            provenance.statusBefore as ModelStatus,
-          );
+          // The reload goes on at the machine; only the wait for it ends when the app stops, or
+          // stopping would hang for as long as the model takes to load.
+          const outcome = await Promise.race([
+            this.deps.restoreText(machine, provenance.statusBefore as ModelStatus),
+            this.stopped.then(() => null),
+          ]);
+          provenance.restore = outcome ?? {
+            model: provenance.statusBefore?.activeModel ?? 'the chat model',
+            quant: provenance.statusBefore?.quant ?? null,
+            state: 'skipped',
+            error: 'Model Duel stopped while the chat model was loading again.',
+            durationMs: null,
+          };
         } catch (error) {
           provenance.restore = {
             model: provenance.statusBefore?.activeModel ?? 'the chat model',
@@ -999,7 +1096,8 @@ export class SessionManager {
       return;
     }
     const signal = controller.signal;
-    const config = warmup ? WARMUP : session.config;
+    // A graded pack's round asks its own problem.
+    const config = warmup ? WARMUP : roundConfig(session.config, index);
     const cold = !warmup && config.prefill === 'cold';
     const view: StoredRound = {
       index,
@@ -1141,6 +1239,8 @@ export class SessionManager {
       view.flags = roundFlags(view.runs, names, view.loopLagMs, {
         fixedLength: session.workload === 'text' && session.config.preset === 'fixed-length',
       });
+      view.flags.push(...this.busyFlagsOf(entry, view, index));
+      if (!signal.aborted) await this.judgeRound(entry, view, index);
     }
     if (cutOn !== null) {
       view.flags.push({

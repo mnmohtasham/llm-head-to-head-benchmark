@@ -68,7 +68,11 @@ async function setUp(
     const on = (await button.getAttribute('aria-pressed')) === 'true';
     if (on !== options.thinking.includes(name)) await button.click();
   }
-  await page.getByLabel('Max tokens').fill(options.maxTokens);
+  await page
+    .getByRole('radiogroup', { name: 'Max tokens' })
+    .getByRole('radio', { name: 'Your own' })
+    .click();
+  await page.getByLabel('Max tokens values').fill(options.maxTokens);
   await page.getByRole('textbox', { name: 'Rounds', exact: true }).fill('1');
   await page
     .getByRole('radiogroup', { name: 'Warm-up' })
@@ -116,9 +120,9 @@ test('counts the races, runs them one after another and sums them up', async ({ 
   await expect(page.getByTestId('suite-count')).toContainText(
     '4 races: 2 prompts × 2 thinking settings × 1 Max tokens value, 8 requests in all.',
   );
-  await page.getByLabel('Max tokens').fill('64, 128');
+  await page.getByLabel('Max tokens values').fill('64, 128');
   await expect(page.getByTestId('suite-count')).toContainText('8 races');
-  await page.getByLabel('Max tokens').fill('64');
+  await page.getByLabel('Max tokens values').fill('64');
 
   await page.getByRole('button', { name: 'Start' }).click();
   await expect(page).toHaveURL(/#\/suites\/[0-9a-f-]{36}$/);
@@ -150,6 +154,82 @@ test('counts the races, runs them one after another and sums them up', async ({ 
   await first.getByRole('link', { name: /^Open race 1/ }).click();
   await expect(page).toHaveURL(/#\/text\/[0-9a-f-]{36}$/);
   await expect(page.getByTestId('compare')).toBeVisible();
+});
+
+test('a standard suite gives each prompt its own Max tokens, and sums the suite up in an index', async ({
+  page,
+}) => {
+  await page.goto('/#/suites');
+  for (const machine of TEST_MACHINES) {
+    const box = page.getByRole('checkbox', { name: new RegExp(machine.name) });
+    await expect(box).toBeEnabled();
+    await box.setChecked(true);
+  }
+  // One click fills the prompts, thinking off, and the standard conditions.
+  await page.getByTestId('standard-suite-quick').click();
+  await expect(chip(page, 'Prompts', 'Short')).toHaveAttribute('aria-pressed', 'true');
+  await expect(chip(page, 'Prompts', 'Fixed length')).toHaveAttribute('aria-pressed', 'true');
+  await expect(chip(page, 'Prompts', 'Puzzle')).toHaveAttribute('aria-pressed', 'false');
+  await expect(chip(page, 'Thinking', 'Off')).toHaveAttribute('aria-pressed', 'true');
+  await expect(chip(page, 'Thinking', 'On')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByTestId('suite-standard-tokens')).toHaveText(
+    "Each race takes its prompt's standard value: Short 256, Fixed length 512.",
+  );
+  await expect(page.getByTestId('suite-count')).toContainText(
+    '2 races: 2 prompts × 1 thinking setting × each prompt’s standard Max tokens',
+  );
+  await expect(page.getByRole('textbox', { name: 'Rounds', exact: true })).toHaveValue('3');
+  // The form stays open to change: a quicker plan for the test.
+  await page.getByRole('textbox', { name: 'Rounds', exact: true }).fill('1');
+  await page
+    .getByRole('radiogroup', { name: 'Warm-up' })
+    .getByRole('radio', { name: 'Off' })
+    .click();
+  await page.getByLabel('Pause between rounds, seconds').fill('0');
+
+  await page.getByRole('button', { name: 'Start' }).click();
+  await expect(report(page)).toContainText('Done', { timeout: 30_000 });
+  await expect(report(page)).toContainText('standard Max tokens');
+  const tokens = rows(page).locator('td[data-column="maxTokens"]');
+  await expect(tokens).toHaveText(['256', '256', '512', '512']);
+
+  // The index: one percentage per machine and headline number.
+  const index = page.getByTestId('suite-index');
+  await expect(index.getByRole('row')).toHaveCount(3);
+  const speeds = await index.locator('td[data-metric="decode"]').allTextContents();
+  expect(speeds).toHaveLength(2);
+  const numbers = speeds.map((text) => Number.parseFloat(text));
+  // The stand-ins write at the same speed, so each can lead a race: both near 100%, none above.
+  for (const number of numbers) {
+    expect(number).toBeGreaterThan(50);
+    expect(number).toBeLessThanOrEqual(100);
+  }
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download index CSV' }).click();
+  const csv = await readFile(await (await download).path(), 'utf8');
+  expect(csv.split('\n')[0]).toMatch(/^Machine,.*index \(%\)/);
+
+  // The score: each machine's own numbers, in their units. It follows a machine over time only for
+  // a standard suite run as one, and this run cut its rounds short, so it says why not.
+  const score = page.getByTestId('suite-score');
+  await expect(score.getByRole('row')).toHaveCount(3);
+  await expect(score.locator('td[data-metric="decode"]').first()).toContainText('tok/s');
+  await expect(score.getByTestId('suite-score-comparable').first()).toHaveText(
+    /^No: not one of the standard suites/,
+  );
+  const scoreDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download score CSV' }).click();
+  const scoreCsv = await readFile(await (await scoreDownload).path(), 'utf8');
+  expect(scoreCsv.split('\n')[0]).toContain('(tok/s, geometric mean)');
+
+  // A race of the suite is not a standard test here, since the test cut its rounds short.
+  await rows(page)
+    .first()
+    .getByRole('link', { name: /^Open race 1/ })
+    .click();
+  await expect(page.getByTestId('standard-note')).toHaveText(
+    'Not a standard test: no warm-up; 1 round, fewer than 3.',
+  );
 });
 
 test('skips a race pre-flight refuses, says why, and goes on', async ({ page }) => {

@@ -123,6 +123,8 @@ export function registerMachineRoutes(
     version: string;
     /** Called after an edit or delete, so cached model lists are not reused. */
     onMachineChanged?: (id: string) => void;
+    /** Why the machine cannot be deleted now, when a race or a load is using it. */
+    inUse?: (id: string) => string | null;
   },
 ): void {
   const view = (machine: StoredMachine) => toView(machine, store.lastProbe(machine.id));
@@ -276,6 +278,9 @@ export function registerMachineRoutes(
   });
 
   app.delete<IdParams>('/api/machines/:id', async (request, reply) => {
+    // A race keeps its own copy of the machine, but its telemetry and a load's record do not.
+    const busy = store.get(request.params.id) ? options.inUse?.(request.params.id) : null;
+    if (busy) return send(reply, 409, { error: 'busy', message: busy });
     if (!(await store.remove(request.params.id))) return notFound(reply);
     options.onMachineChanged?.(request.params.id);
     request.log.info({ machineId: request.params.id }, 'machine deleted');

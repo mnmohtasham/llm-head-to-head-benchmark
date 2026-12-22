@@ -1,6 +1,8 @@
 import type { RunView } from './chat';
 import { metricKind, metricsFor, type Better, type MetricUnit } from './compare';
+import { mcnemarP } from './packs';
 import type { RoundFlag, SessionView } from './session';
+import type { TelemetrySample } from './telemetry';
 
 export interface Summary {
   /** Rounds that gave a value. */
@@ -27,6 +29,18 @@ export function summarize(values: readonly number[]): Summary {
   return { n, median, min: sorted[0] ?? null, max: sorted[n - 1] ?? null, mean, stdev };
 }
 
+/** Above this coefficient of variation a metric's rounds are called noisy. */
+export const NOISY_CV = 0.05;
+
+/**
+ * The coefficient of variation: the standard deviation as a share of the mean, so the spread of a
+ * time and of a speed read on one scale. Null below two rounds or with a mean of zero.
+ */
+export function variation(summary: Summary): number | null {
+  if (summary.stdev === null || summary.mean === null || summary.mean === 0) return null;
+  return summary.stdev / Math.abs(summary.mean);
+}
+
 /** How a machine's rounds are summed up: the median, or the average (mean). */
 export const STATISTICS = ['median', 'mean'] as const;
 export type Statistic = (typeof STATISTICS)[number];
@@ -49,6 +63,8 @@ export function statisticWord(statistic: Statistic, plural = false): string {
 
 /** A clear winner needs a gap of more than this between the medians or averages. */
 export const GATE_RATIO = 1.1;
+/** Rounds each machine needs before ranges that do not overlap name a winner. */
+export const RANGE_MIN_ROUNDS = 5;
 
 export interface Verdict {
   /** `none` when fewer than two machines have a value. */
@@ -59,8 +75,53 @@ export interface Verdict {
   runnerUp: number | null;
   /** Leader's median or average against the runner-up's, as "times better": always 1 or more. */
   ratio: number | null;
-  /** Why it is a win: ranges apart, or the medians or averages more than 10 percent apart. */
-  reason: 'ranges' | 'gap' | null;
+  /**
+   * Why it is a win: ranges apart, the medians or averages more than 10 percent apart, or, for a
+   * pass or fail a round, an exact McNemar test on the rounds below 5 percent.
+   */
+  reason: 'ranges' | 'gap' | 'test' | null;
+  /** The test's p-value, for a pass-or-fail metric. */
+  p?: number | null;
+}
+
+/** The p-value below which a paired test names a winner. */
+export const PAIRED_P = 0.05;
+
+/**
+ * The verdict on a pass-or-fail metric: the machine with the higher pass rate wins only when an
+ * exact McNemar test on the rounds that both machines were graded on says the difference is
+ * unlikely by chance (p < 0.05). Rounds one machine solved and the other did not are what count,
+ * so two machines that solve the same problems tie however many that is.
+ */
+export function pairedGate(perMachine: ReadonlyArray<ReadonlyArray<number | null>>): Verdict {
+  const none: Verdict = { kind: 'none', leader: null, runnerUp: null, ratio: null, reason: null };
+  const rates = perMachine.map((values) => {
+    const counted = values.filter((v): v is number => typeof v === 'number');
+    return counted.length === 0 ? null : counted.reduce((a, b) => a + b, 0) / counted.length;
+  });
+  const ranked = rates
+    .map((rate, index) => ({ rate, index }))
+    .filter((entry): entry is { rate: number; index: number } => entry.rate !== null)
+    .sort((a, b) => b.rate - a.rate);
+  const [first, second] = ranked;
+  if (!first || !second) return none;
+  const a = perMachine[first.index] ?? [];
+  const b = perMachine[second.index] ?? [];
+  let onlyA = 0;
+  let onlyB = 0;
+  for (let i = 0; i < Math.min(a.length, b.length); i += 1) {
+    const x = a[i];
+    const y = b[i];
+    if (typeof x !== 'number' || typeof y !== 'number') continue;
+    if (x > y) onlyA += 1;
+    else if (y > x) onlyB += 1;
+  }
+  const p = mcnemarP(onlyA, onlyB);
+  const ratio = second.rate === 0 ? (first.rate === 0 ? 1 : Infinity) : first.rate / second.rate;
+  const base = { leader: first.index, runnerUp: second.index, ratio, p };
+  return p < PAIRED_P && first.rate > second.rate
+    ? { ...base, kind: 'win', reason: 'test' }
+    : { ...base, kind: 'tie', reason: null };
 }
 
 /**
@@ -93,9 +154,12 @@ export function gate(
   const ratio = low === 0 ? (high === 0 ? 1 : Infinity) : high / low;
   const base = { leader: first.index, runnerUp: second.index, ratio };
   if (ratio > GATE_RATIO) return { ...base, kind: 'win', reason: 'gap' };
+  // With few rounds two ranges miss each other by chance: of two identical machines with 1
+  // percent of noise, one "won" this way in a third of 2-round races and a tenth of 3-round
+  // ones, and in under 1 percent with 5.
   const apart =
-    a.n >= 2 &&
-    b.n >= 2 &&
+    a.n >= RANGE_MIN_ROUNDS &&
+    b.n >= RANGE_MIN_ROUNDS &&
     (better === 'lower' ? (a.max ?? 0) < (b.min ?? 0) : (a.min ?? 0) > (b.max ?? 0));
   if (apart) return { ...base, kind: 'win', reason: 'ranges' };
   return { ...base, kind: 'tie', reason: null };
@@ -118,6 +182,8 @@ export interface StatRow {
   summaries: Summary[];
   /** What the verdict and the report compare: each summary's median or average. */
   statistic: Statistic;
+  /** True for a pass-or-fail metric, which is always summed up by its average. */
+  passFail?: boolean;
   verdict: Verdict;
 }
 
@@ -136,24 +202,30 @@ export function sessionStats(
   session: SessionView,
   statistic: Statistic = statisticOf(session.plan),
 ): StatRow[] {
-  return metricsFor(metricKind(session)).map((metric) => {
-    const summaries = session.machines.map((machine) =>
-      summarize(
-        runsOf(session, machine.id)
-          .filter((run) => run.state === 'done')
-          .map((run) => metric.pick(run))
-          .filter((v): v is number => typeof v === 'number'),
-      ),
+  return metricsFor(metricKind(session)).flatMap((metric) => {
+    // Per machine, one value a round in round order, so a paired test can line rounds up.
+    const perRound = session.machines.map((machine) =>
+      runsOf(session, machine.id).map((run) => {
+        const value = run.state === 'done' ? metric.pick(run) : null;
+        return typeof value === 'number' ? value : null;
+      }),
     );
-    return {
+    const summaries = perRound.map((values) =>
+      summarize(values.filter((v): v is number => v !== null)),
+    );
+    const passFail = metric.passFail === true;
+    if (metric.optional && summaries.every((summary) => summary.n === 0)) return [];
+    const row: StatRow = {
       key: metric.key,
       label: metric.label,
       unit: metric.unit,
       better: metric.better,
       summaries,
-      statistic,
-      verdict: gate(summaries, metric.better, statistic),
+      statistic: passFail ? 'mean' : statistic,
+      ...(passFail ? { passFail } : {}),
+      verdict: passFail ? pairedGate(perRound) : gate(summaries, metric.better, statistic),
     };
+    return [row];
   });
 }
 
@@ -225,6 +297,45 @@ export function roundFlags(
         machineId: run.machineId,
         kind: 'coalesced',
         text: `${Math.round((c.coalescedChunks / c.chunks) * 100)} percent of ${name}'s chunks arrived together, so its gaps are unreliable.`,
+      });
+    }
+  }
+  return flags;
+}
+
+/** Median GPU use, in percent, above which a machine counts as busy before its request. */
+export const BUSY_GPU_PCT = 25;
+/** Readings needed before the median says anything. */
+export const BUSY_MIN_SAMPLES = 3;
+/** The pause between rounds must be at least this long for its readings to be checked. */
+export const BUSY_MIN_SETTLE_MS = 1500;
+
+/**
+ * Flags a machine whose GPU was already working in the pause before its request, when nothing of
+ * the race was running on it: another program, a download or another person's chat shares the
+ * GPU, so the round measures them as well. The median of the pause's readings is used, so one
+ * reading that still shows the round before does not count.
+ */
+export function busyFlags(
+  entries: ReadonlyArray<{ machineId: string; name: string; samples: readonly TelemetrySample[] }>,
+): RoundFlag[] {
+  const flags: RoundFlag[] = [];
+  for (const { machineId, name, samples } of entries) {
+    const readings = samples
+      .map((s) => s.gpuUtilPct)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+      .sort((a, b) => a - b);
+    if (readings.length < BUSY_MIN_SAMPLES) continue;
+    const mid = Math.floor(readings.length / 2);
+    const median =
+      readings.length % 2 === 1
+        ? (readings[mid] ?? 0)
+        : ((readings[mid - 1] ?? 0) + (readings[mid] ?? 0)) / 2;
+    if (median >= BUSY_GPU_PCT) {
+      flags.push({
+        machineId,
+        kind: 'busy',
+        text: `${name}'s GPU was ${Math.round(median)}% busy in the pause before its request, so something else was using it.`,
       });
     }
   }

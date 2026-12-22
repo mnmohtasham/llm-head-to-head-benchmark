@@ -8,6 +8,7 @@ import {
 import { columnsOf, ratioWords, requestPrompt, settingOf } from './comparison';
 import { formatValue } from './format';
 import { runMetric, shortDate, type DeviceRun } from './runs';
+import { kvCacheKey } from './standard';
 import type { Statistic } from './stats';
 
 // The history of one machine with one model: its runs over time, the headline numbers of each,
@@ -15,7 +16,7 @@ import type { Statistic } from './stats';
 
 /** The numbers a history follows, by the key of Model Duel's own measurement. */
 export const HISTORY_METRICS: Readonly<Record<MetricKind, readonly string[]>> = {
-  text: ['decode', 'ttft'],
+  text: ['decode', 'ttft', 'pass', 'codeScore'],
   throughput: ['aggregate', 'ttftMedian'],
   transcribe: ['rtf'],
   image: ['stepsPerSec'],
@@ -28,13 +29,26 @@ export interface HistoryFilter {
   sameThinking: boolean;
   /** Throughput only: the same number of requests at once. */
   sameConcurrency: boolean;
+  /** Chat runs: the same KV cache type, a setting of the test as thinking is. */
+  sameKvCache: boolean;
+  /**
+   * Only standard tests, when the run the history starts from is one, so a run asked or loaded
+   * differently cannot pass for a change in the machine. No effect when the first run is not.
+   */
+  standardOnly: boolean;
 }
 
 export const DEFAULT_HISTORY_FILTER: HistoryFilter = {
   samePrompt: true,
   sameThinking: true,
   sameConcurrency: true,
+  sameKvCache: true,
+  standardOnly: true,
 };
+
+/** A text run that was a standard test; false for a run that was not, or has no standard. */
+export const isStandardRun = (run: DeviceRun): boolean =>
+  run.standardDiff !== null && run.standardDiff.length === 0;
 
 const FINISHED = new Set<DeviceRun['state']>(['done', 'partial']);
 
@@ -49,7 +63,9 @@ export function inHistoryOf(anchor: DeviceRun, run: DeviceRun, filter: HistoryFi
     (!filter.samePrompt ||
       (requestPrompt(run) === requestPrompt(anchor) && run.settings === anchor.settings)) &&
     (!filter.sameThinking || run.thinking === anchor.thinking) &&
-    (!filter.sameConcurrency || run.concurrency === anchor.concurrency)
+    (!filter.sameConcurrency || run.concurrency === anchor.concurrency) &&
+    (!filter.sameKvCache || kvCacheKey(run.kvCache) === kvCacheKey(anchor.kvCache)) &&
+    (!filter.standardOnly || !isStandardRun(anchor) || isStandardRun(run))
   );
 }
 
@@ -296,6 +312,9 @@ export function runHistory(
         measured,
       };
     });
+    // A history of runs that never had the number, such as a pass rate outside a graded test, has
+    // no chart for it.
+    if (key !== HISTORY_METRICS[anchor.kind][0] && points.every((p) => p.value === null)) continue;
     series.push({
       key,
       serverKey,

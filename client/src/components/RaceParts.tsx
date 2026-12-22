@@ -2,6 +2,11 @@ import {
   DEFAULT_PLAN,
   MAX_ROUNDS,
   REASONING_EFFORTS,
+  kvCacheSetting,
+  machineLoadDeviations,
+  raceStandardNote,
+  runsOf,
+  standardDeviations,
   statisticOf,
   type CloudModel,
   type MachineView,
@@ -17,6 +22,7 @@ import {
 import { memo, useCallback, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { fieldNumber } from '../fields';
 import { BlindVote } from './BlindVote';
+import { PackReport } from './PackReport';
 import { RaceCharts } from './RaceCharts';
 import { RoundTable } from './RoundTable';
 import { ExportLinks, Scoreboard } from './Scoreboard';
@@ -192,10 +198,13 @@ export const PlanFields = memo(function PlanFields({
   plan,
   running,
   sharing,
+  fixedRounds = null,
 }: {
   plan: ReturnType<typeof usePlan>;
   running: boolean;
   sharing: string[] | null;
+  /** A graded test sets its own rounds, one per problem. */
+  fixedRounds?: number | null;
 }) {
   return (
     <>
@@ -205,13 +214,15 @@ export const PlanFields = memo(function PlanFields({
           <input
             id="run-rounds"
             inputMode="numeric"
-            value={plan.rounds}
+            value={fixedRounds === null ? plan.rounds : String(fixedRounds)}
             onChange={(event) => plan.setRounds(event.target.value)}
-            disabled={running}
+            disabled={running || fixedRounds !== null}
             aria-describedby="rounds-hint"
           />
           <p className="field-hint" id="rounds-hint">
-            1 to {MAX_ROUNDS}.
+            {fixedRounds === null
+              ? `1 to ${MAX_ROUNDS}.`
+              : `One round per problem: ${fixedRounds}, the same problem for every machine.`}
           </p>
         </div>
         <div className="field">
@@ -332,7 +343,7 @@ export const PreflightPanel = memo(function PreflightPanel({
         <p className={problem.error ? 'field-error' : 'field-hint'}>{problem.text}</p>
       ) : checking ? (
         <p className="field-hint" data-testid="preflight-status">
-          Checking the machines…
+          {running ? 'Paused while the race runs.' : 'Checking the machines…'}
         </p>
       ) : error ? (
         <p className="field-error" data-testid="preflight-status">
@@ -515,6 +526,10 @@ export function RaceReport({
         )
       ) : null}
       {!running && counted ? <Scoreboard session={session} /> : null}
+      {!running && counted && session.workload === 'text' ? (
+        <StandardNote session={session} />
+      ) : null}
+      {!running && counted ? <PackReport session={session} /> : null}
       {!running && round && counted ? (
         <RaceCharts session={session} round={round} label={label} />
       ) : null}
@@ -570,3 +585,29 @@ export function RaceReport({
 }
 
 export { BlindVote };
+
+/**
+ * Whether a finished text race was a standard test: what it was asked, and how each machine's
+ * model was loaded, as its status read just before the race.
+ */
+function StandardNote({ session }: { session: SessionView }) {
+  if (session.workload !== 'text') return null;
+  const note = raceStandardNote(
+    standardDeviations(session.config, session.plan),
+    session.machines.map((machine) => {
+      const p = session.provenance.find((x) => x.machineId === machine.id);
+      return {
+        name: machine.name,
+        deviations: p?.cloud
+          ? []
+          : machineLoadDeviations(p?.statusBefore, runsOf(session, machine.id)),
+        kvCache: p?.cloud ? null : kvCacheSetting(p?.statusBefore),
+      };
+    }),
+  );
+  return (
+    <p className="standard-note" data-testid="standard-note" data-standard={note.standard}>
+      {note.text}
+    </p>
+  );
+}

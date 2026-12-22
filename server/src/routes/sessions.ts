@@ -18,6 +18,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { AUDIO_UPLOAD_LIMIT, type AudioStore, CLIP_PATH } from '../audio';
 import { PREVIEW_HEADERS, STREAM_HEADERS } from '../headers';
+import { STREAM_BACKLOG_BYTES } from '../limits';
 import { listImageModels, readImageStatus } from '../imagegen';
 import { sseData, type LiveStreams } from '../live';
 import type { ImageStore } from '../imagestore';
@@ -328,16 +329,20 @@ export function registerSessionRoutes(
     const raw = reply.raw;
     raw.writeHead(200, STREAM_HEADERS);
     // Serialized once per message, however many tabs watch the race.
-    const send = (message: SessionStreamMessage) => raw.write(sseData(message));
+    const send = (message: SessionStreamMessage) => {
+      // A reader that stopped reading: close, and the page starts again from a snapshot.
+      if (raw.writableLength > STREAM_BACKLOG_BYTES) return close();
+      raw.write(sseData(message));
+    };
     let heartbeat: NodeJS.Timeout | null = null;
     let leave: (() => void) | null = null;
     let forget: (() => void) | null = null;
-    const close = () => {
+    function close() {
       if (heartbeat) clearInterval(heartbeat);
       leave?.();
       forget?.();
       if (!raw.writableEnded) raw.end();
-    };
+    }
     const joined = sessions.join(id, (message) => {
       send(message);
       if (message.type === 'finished') close();

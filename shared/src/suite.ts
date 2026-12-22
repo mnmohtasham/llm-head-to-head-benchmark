@@ -12,12 +12,20 @@ import { SERVER_METRICS, type MetricUnit } from './compare';
 import { csvCell } from './csv';
 import { formatValue } from './format';
 import type { PreflightIssue } from './preflight';
-import type { PresetId } from './presets';
+import { isPack } from './packs';
+import { suggestedMaxTokens, type PresetId } from './presets';
 import { headlineMetrics, headlineRows } from './report';
 import { deviceRuns, type DeviceRunState } from './runs';
 import { presetLabel } from './share';
 import { machineIdsSchema, runPlanSchema, type SessionRequest, type SessionView } from './session';
-import { centre, sessionStats } from './stats';
+import {
+  kvCacheKey,
+  STANDARD_MIN_ROUNDS,
+  STANDARD_SUITES,
+  STANDARD_VERSION,
+  type StandardSuite,
+} from './standard';
+import { centre, sessionStats, statisticOf } from './stats';
 
 /**
  * A suite queues a text race for every combination of prompts, thinking settings and Max tokens
@@ -40,6 +48,8 @@ export const SUITE_PRESET_IDS = [
   'island-large',
   'island-day-night',
   'fixed-length',
+  'humaneval-quick',
+  'humaneval',
 ] as const satisfies readonly PresetId[];
 export type SuitePresetId = (typeof SUITE_PRESET_IDS)[number];
 
@@ -66,8 +76,10 @@ export function suiteSize(axes: {
   presets: readonly unknown[];
   thinking: readonly unknown[];
   maxTokens: readonly unknown[];
+  standardMaxTokens?: boolean;
 }): number {
-  return axes.presets.length * axes.thinking.length * axes.maxTokens.length;
+  const limits = axes.standardMaxTokens ? 1 : axes.maxTokens.length;
+  return axes.presets.length * axes.thinking.length * limits;
 }
 
 export const suiteRequestSchema = z
@@ -84,11 +96,16 @@ export const suiteRequestSchema = z
         (settings) => distinct(settings.map(thinkingKey)),
         'Pick each thinking setting only once.',
       ),
+    /**
+     * Each race takes the standard Max tokens of its prompt and thinking setting, and `maxTokens`
+     * is not used: a one-sentence question and a page of code need very different limits.
+     */
+    standardMaxTokens: z.boolean().default(false),
     maxTokens: z
       .array(maxTokensSchema)
-      .min(1, 'Give at least one Max tokens value.')
       .max(MAX_SUITE_RACES, `Give at most ${MAX_SUITE_RACES} Max tokens values.`)
-      .refine(distinct, 'Give each Max tokens value only once.'),
+      .refine(distinct, 'Give each Max tokens value only once.')
+      .default([]),
     /** Fixed for every race of the suite. */
     plan: runPlanSchema.prefault({}),
     mode: z.enum(TEXT_MODES).default('latency'),
@@ -98,6 +115,13 @@ export const suiteRequestSchema = z
     acknowledgeWarnings: z.boolean().default(false),
   })
   .superRefine((request, ctx) => {
+    if (!request.standardMaxTokens && request.maxTokens.length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['maxTokens'],
+        message: 'Give at least one Max tokens value.',
+      });
+    }
     const size = suiteSize(request);
     if (size > MAX_SUITE_RACES) {
       ctx.addIssue({
@@ -120,12 +144,17 @@ export interface SuiteCombo {
 
 /** Every combination, prompt by prompt, then by thinking setting, then by Max tokens. */
 export function expandSuite(
-  axes: Pick<SuiteSettings, 'presets' | 'thinking' | 'maxTokens'>,
+  axes: Pick<SuiteSettings, 'presets' | 'thinking' | 'maxTokens'> & {
+    standardMaxTokens?: boolean;
+  },
 ): SuiteCombo[] {
   const combos: SuiteCombo[] = [];
   for (const preset of axes.presets) {
     for (const t of axes.thinking) {
-      for (const maxTokens of axes.maxTokens) {
+      const limits = axes.standardMaxTokens
+        ? [suggestedMaxTokens(preset, t.thinking)]
+        : axes.maxTokens;
+      for (const maxTokens of limits) {
         combos.push({
           preset,
           thinking: t.thinking,
@@ -184,10 +213,12 @@ export function comboLabel(combo: SuiteCombo): string {
 export function suiteLabel(settings: SuiteSettings): string {
   const presets = settings.presets.map(promptLabel).join(', ');
   const thinking = settings.thinking.map((t) => thinkingLabel(t).toLowerCase()).join('; ');
-  const tokens = settings.maxTokens.map((n) => n.toLocaleString('en-US')).join(', ');
+  const tokens = settings.standardMaxTokens
+    ? 'standard Max tokens'
+    : `${settings.maxTokens.map((n) => n.toLocaleString('en-US')).join(', ')} tokens`;
   const mode =
     settings.mode === 'throughput' ? ` · throughput, ${settings.concurrency} at once` : '';
-  return `${presets} · thinking ${thinking} · ${tokens} tokens${mode}`;
+  return `${presets} · thinking ${thinking} · ${tokens}${mode}`;
 }
 
 export type SuiteState = 'running' | 'done' | 'cancelled' | 'failed' | 'interrupted';
@@ -233,6 +264,13 @@ export interface SuiteMachineResult {
   error: string | null;
   /** By headline metric: `ttft`, `decode`, `prompt`, `tokensPerJoule`, or throughput's own. */
   headlines: Record<string, SuiteHeadline>;
+  /**
+   * How this machine's run of the race differs from the standard test, as the Results tab says;
+   * empty for a standard test. Absent in suites from before Model Duel 2.6.
+   */
+  standardDiff?: string[] | null;
+  /** The KV cache the machine's model ran with, as its Results row says. Absent before 2.6. */
+  kvCache?: string | null;
 }
 
 export interface SuiteRace {
@@ -274,6 +312,8 @@ export interface SuiteSummary {
   races: number;
   /** Races in each state. */
   counts: Record<SuiteRaceState, number>;
+  /** The standard suite its settings make, by label; null for a suite of the user's own. */
+  standard: string | null;
 }
 
 export function summarizeSuite(suite: Suite): SuiteSummary {
@@ -291,7 +331,40 @@ export function summarizeSuite(suite: Suite): SuiteSummary {
     machines: suite.machines.map((m) => ({ ...m })),
     races: suite.races.length,
     counts,
+    standard: standardSuiteOf(suite.settings)?.label ?? null,
   };
+}
+
+/** A suite's headline metrics: a pass rate only where the suite has a graded test to give one. */
+function suiteHeadlines(suite: Suite, kind: 'text' | 'throughput') {
+  const graded = suite.settings.presets.some((preset) => isPack(preset));
+  return headlineMetrics(kind).filter((spec) => !spec.optional || graded);
+}
+
+const sameSet = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && [...a].sort().join('|') === [...b].sort().join('|');
+
+/**
+ * The standard suite a suite's settings make, or null: the same prompts and thinking settings as
+ * one of `STANDARD_SUITES`, each at its standard Max tokens, in latency mode with cold prefill, a
+ * warm-up, at least the standard number of rounds and medians. Only then does its score compare
+ * with the same suite run on another day or another machine.
+ */
+export function standardSuiteOf(settings: SuiteSettings): StandardSuite | null {
+  if (!settings.standardMaxTokens || settings.mode !== 'latency' || settings.prefill !== 'cold') {
+    return null;
+  }
+  const plan = settings.plan;
+  if (!plan.warmup || plan.rounds < STANDARD_MIN_ROUNDS || statisticOf(plan) !== 'median') {
+    return null;
+  }
+  return (
+    STANDARD_SUITES.find(
+      (standard) =>
+        sameSet(standard.presets, settings.presets) &&
+        sameSet(standard.thinking.map(thinkingKey), settings.thinking.map(thinkingKey)),
+    ) ?? null
+  );
 }
 
 /**
@@ -321,6 +394,8 @@ export function suiteResults(session: SessionView): SuiteMachineResult[] {
       roundsDone: run?.roundsDone ?? 0,
       error: run?.error ?? null,
       headlines,
+      standardDiff: run?.standardDiff ?? null,
+      kvCache: run?.kvCache ?? null,
     };
   });
 }
@@ -423,7 +498,7 @@ export function suiteColumns(suite: Suite): SuiteColumn[] {
       text: (row) => (row.result ? `${row.result.roundsDone} of ${row.result.rounds}` : '—'),
     },
   ];
-  for (const spec of headlineMetrics(kind)) {
+  for (const spec of suiteHeadlines(suite, kind)) {
     const pick = (row: SuiteRow) => row.result?.headlines[spec.key] ?? null;
     columns.push({
       id: `metric:${spec.key}`,
@@ -477,4 +552,218 @@ export function suiteCsv(suite: Suite): string {
     return cells.map(csvCell).join(',');
   });
   return `${[header.map(csvCell).join(','), ...body].join('\n')}\n`;
+}
+
+/** One machine's standing over a whole suite, for one headline metric. */
+export interface SuiteIndexCell {
+  /** 100 for a machine that had the best number in every race counted; null with no race to count. */
+  index: number | null;
+}
+
+export interface SuiteIndex {
+  /** The headline metrics that have a better direction, in the summary's order. */
+  metrics: Array<{ key: string; label: string; races: number }>;
+  /** One row per machine, with a cell per metric. */
+  rows: Array<{
+    machine: { id: string; name: string; color: string };
+    cells: SuiteIndexCell[];
+  }>;
+}
+
+/**
+ * Sums a suite up in one number per machine and metric. In each race, a machine's number is set
+ * against the best machine's in that race, which gives a ratio of at most 1; the index is the
+ * geometric mean of those ratios over the races, as a percentage. The geometric mean is the one
+ * mean of normalised numbers that ranks machines the same whichever machine is the reference,
+ * which is why SPEC sums its suites up with it, and it keeps a long prompt's large numbers from
+ * outweighing a short one's.
+ *
+ * A race counts for a metric only when every machine has a number above zero for it, so no
+ * machine's index rests on races another machine failed. With one machine there is nothing to
+ * set it against, and there is no index.
+ */
+export function suiteIndex(suite: Suite): SuiteIndex | null {
+  if (suite.machines.length < 2) return null;
+  const kind = suite.settings.mode === 'throughput' ? 'throughput' : 'text';
+  const specs = suiteHeadlines(suite, kind).filter((spec) => spec.better !== null);
+  const logs = specs.map(() => suite.machines.map(() => 0));
+  const counted = specs.map(() => 0);
+  for (const race of suite.races) {
+    specs.forEach((spec, s) => {
+      const values = suite.machines.map(
+        (machine) =>
+          race.results.find((r) => r.machineId === machine.id)?.headlines[spec.key]?.value ?? null,
+      );
+      if (!values.every((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0)) {
+        return;
+      }
+      const best = spec.better === 'lower' ? Math.min(...values) : Math.max(...values);
+      values.forEach((value, m) => {
+        const ratio = spec.better === 'lower' ? best / value : value / best;
+        const row = logs[s];
+        if (row) row[m] = (row[m] ?? 0) + Math.log(ratio);
+      });
+      counted[s] = (counted[s] ?? 0) + 1;
+    });
+  }
+  if (counted.every((n) => n === 0)) return null;
+  return {
+    metrics: specs.map((spec, s) => ({
+      key: spec.key,
+      label: spec.label,
+      races: counted[s] ?? 0,
+    })),
+    rows: suite.machines.map((machine, m) => ({
+      machine,
+      cells: specs.map((_, s) => {
+        const races = counted[s] ?? 0;
+        return { index: races === 0 ? null : Math.exp((logs[s]?.[m] ?? 0) / races) * 100 };
+      }),
+    })),
+  };
+}
+
+/** The index as CSV: a row per machine, a column per metric, and the races each column counts. */
+export function suiteIndexCsv(index: SuiteIndex): string {
+  const header = ['Machine', ...index.metrics.map((m) => `${m.label} index (%)`)];
+  const rows = index.rows.map((row) => [
+    row.machine.name,
+    ...row.cells.map((cell) => (cell.index === null ? null : Math.round(cell.index * 10) / 10)),
+  ]);
+  const races = ['Races counted', ...index.metrics.map((m) => m.races)];
+  return `${[header, ...rows, races].map((line) => line.map(csvCell).join(',')).join('\n')}\n`;
+}
+
+/** One machine's score for one headline metric over a whole suite. */
+export interface SuiteScoreCell {
+  /** The geometric mean of the machine's number over the races counted; null with none. */
+  value: number | null;
+  /** Races counted: those where the machine has a number above zero for the metric. */
+  races: number;
+  /** Whose numbers: the servers' own, Model Duel's measurement, both, or null for a metric with one kind. */
+  basis: 'server' | 'measured' | 'mixed' | null;
+}
+
+export interface SuiteScoreRow {
+  machine: { id: string; name: string; color: string };
+  cells: SuiteScoreCell[];
+  /**
+   * True when this machine's score compares with any other standard score of the same suite and
+   * standard version: a standard suite, every race finished, and every race a standard test.
+   */
+  comparable: boolean;
+  /** Why it does not compare, in short phrases; empty when it does. */
+  why: string[];
+  /**
+   * The KV cache of the machine's races, a setting of the test: a score compares only with scores
+   * at the same one. Null for the default.
+   */
+  kvCache: string | null;
+}
+
+export interface SuiteScore {
+  /** The standard suite the settings make, or null. */
+  standard: StandardSuite | null;
+  /** The version of the standard conditions the races were judged by. */
+  version: number;
+  metrics: Array<{ key: string; label: string; unit: MetricUnit; races: number }>;
+  rows: SuiteScoreRow[];
+}
+
+/**
+ * A suite in one number per machine and headline metric that does not depend on who else raced:
+ * the geometric mean of the machine's own numbers over the suite's races, in the metric's unit.
+ * The geometric mean keeps a long prompt's large numbers from outweighing a short one's, and,
+ * unlike the index, it needs no other machine, so a machine alone has a score and a score from
+ * one day compares with the same suite's score from another. That holds only for the same set of
+ * races under the same conditions, which `comparable` says.
+ */
+export function suiteScore(suite: Suite): SuiteScore | null {
+  if (suite.machines.length === 0 || suite.races.length === 0) return null;
+  const kind = suite.settings.mode === 'throughput' ? 'throughput' : 'text';
+  const specs = suiteHeadlines(suite, kind).filter((spec) => spec.better !== null);
+  const standard = standardSuiteOf(suite.settings);
+  const rows = suite.machines.map((machine): SuiteScoreRow => {
+    const results = suite.races.map(
+      (race) => race.results.find((r) => r.machineId === machine.id) ?? null,
+    );
+    const cells = specs.map((spec): SuiteScoreCell => {
+      let logs = 0;
+      let races = 0;
+      const sources = new Set<string>();
+      for (const result of results) {
+        const headline = result?.headlines[spec.key];
+        const value = headline?.value ?? null;
+        if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) continue;
+        logs += Math.log(value);
+        races += 1;
+        if (headline?.source) sources.add(headline.source);
+      }
+      const basis =
+        sources.size === 0
+          ? null
+          : sources.size > 1
+            ? 'mixed'
+            : (([...sources][0] as 'server' | 'measured' | undefined) ?? null);
+      return { value: races === 0 ? null : Math.exp(logs / races), races, basis };
+    });
+    const why: string[] = [];
+    if (!standard) why.push('not one of the standard suites');
+    const finished = results.filter((r) => r?.state === 'done').length;
+    if (finished < suite.races.length) {
+      why.push(`${finished} of ${suite.races.length} races finished`);
+    }
+    const unknown = results.filter((r) => r && r.standardDiff == null).length;
+    const off = results.filter((r) => r?.standardDiff && r.standardDiff.length > 0);
+    if (off.length > 0) {
+      const reasons = [...new Set(off.flatMap((r) => r?.standardDiff ?? []))];
+      why.push(
+        `${off.length === 1 ? '1 race was not a standard test' : `${off.length} races were not standard tests`} (${reasons.join('; ')})`,
+      );
+    } else if (unknown > 0 && standard) {
+      why.push('run before Model Duel 2.6, which did not record the standard verdict in suites');
+    }
+    const kvs = [
+      ...new Set(results.filter((r) => r?.state === 'done').map((r) => kvCacheKey(r?.kvCache))),
+    ];
+    if (kvs.length > 1) why.push('the KV cache changed between races');
+    const kvCache = kvs.length === 1 ? (kvs[0] ?? null) : null;
+    return { machine, cells, comparable: why.length === 0, why, kvCache };
+  });
+  return {
+    standard,
+    version: STANDARD_VERSION,
+    metrics: specs.map((spec, s) => ({
+      key: spec.key,
+      label: spec.label,
+      unit: spec.unit,
+      races: Math.max(0, ...rows.map((row) => row.cells[s]?.races ?? 0)),
+    })),
+    rows,
+  };
+}
+
+/** The score as CSV: a row per machine, a column per metric, and whether it compares. */
+export function suiteScoreCsv(score: SuiteScore): string {
+  const header = [
+    'Machine',
+    ...score.metrics.map((m) => `${m.label} (${m.unit}, geometric mean)`),
+    'KV cache',
+    'Races counted',
+    'Standard suite',
+    'Standard version',
+    'Comparable',
+    'Why not',
+  ];
+  const rows = score.rows.map((row) => [
+    row.machine.name,
+    ...row.cells.map((cell) => (cell.value === null ? null : Math.round(cell.value * 1000) / 1000)),
+    row.kvCache ?? 'default',
+    Math.max(0, ...row.cells.map((cell) => cell.races)),
+    score.standard?.label ?? null,
+    score.version,
+    row.comparable ? 'yes' : 'no',
+    row.why.join('; ') || null,
+  ]);
+  return `${[header, ...rows].map((line) => line.map(csvCell).join(',')).join('\n')}\n`;
 }

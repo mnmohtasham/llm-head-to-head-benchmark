@@ -45,11 +45,25 @@ describe('the winner gate', () => {
   });
 
   it('names a winner when the ranges do not overlap, even within 10 percent', () => {
-    expect(gate([s([100, 101, 102]), s([105, 106, 107])], 'lower')).toMatchObject({
+    expect(
+      gate([s([100, 101, 102, 101, 100]), s([105, 106, 107, 106, 105])], 'lower'),
+    ).toMatchObject({
       kind: 'win',
       leader: 0,
       reason: 'ranges',
     });
+  });
+
+  it('needs five rounds a side before ranges alone name a winner', () => {
+    // Three rounds of two equal machines miss each other by chance one race in ten.
+    expect(gate([s([100, 101, 102]), s([105, 106, 107])], 'lower')).toMatchObject({
+      kind: 'tie',
+    });
+    expect(gate([s([100, 101, 102, 101, 100]), s([105, 106, 107, 106])], 'lower')).toMatchObject({
+      kind: 'tie',
+    });
+    // A gap of more than 10 percent wins at any number of rounds.
+    expect(gate([s([100]), s([120])], 'lower')).toMatchObject({ kind: 'win', reason: 'gap' });
   });
 
   it('calls a tie when the ranges overlap and the medians are close', () => {

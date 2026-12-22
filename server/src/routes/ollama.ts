@@ -26,6 +26,8 @@ export function registerOllamaRoutes(
     loadTimeoutMs: number;
     /** Whether a race is running on the machine: its model must not change under it. */
     isRacing?: (machineId: string) => boolean;
+    /** Loads in flight by machine, shared so that a race can see them; its own when not given. */
+    loading?: Map<string, string>;
   },
 ): void {
   const { store } = deps;
@@ -42,7 +44,7 @@ export function registerOllamaRoutes(
     return true;
   };
   /** Loads in flight, one per machine, so a double click does not load twice. */
-  const loading = new Map<string, string>();
+  const loading = deps.loading ?? new Map<string, string>();
 
   const ollamaMachine = (id: string, reply: FastifyReply): StoredMachine | null => {
     const machine = store.get(id);

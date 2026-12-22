@@ -192,8 +192,9 @@ function Stats({ report }: { report: ProbeReport }) {
     <div className="stats">
       {rows.map((row, index) => (
         <p className="stat-row" key={index}>
-          {row.map(([label, value]) => (
-            <span className="stat" key={`${label}-${value}`}>
+          {row.map(([label, value], at) => (
+            // By place: two cards of one kind have the same label and value.
+            <span className="stat" key={at}>
               <span className="stat-label">{label}</span>{' '}
               <span className="stat-value">{value}</span>
             </span>

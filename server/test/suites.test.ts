@@ -198,6 +198,29 @@ describe('a suite', () => {
     expect(files).toEqual([`${suite.id}.json`]);
   });
 
+  it('gives each race its prompt’s standard Max tokens when asked to', async () => {
+    const started = await startSuite({
+      machineIds: [linuxId],
+      presets: ['short', 'puzzle'],
+      thinking: [{ thinking: false }, { thinking: true }],
+      standardMaxTokens: true,
+      maxTokens: undefined,
+    });
+    expect(started.races.map((race) => race.combo.maxTokens)).toEqual([256, 2048, 1024, 4096]);
+    const suite = await finished(started.id);
+    expect(suite.races.map((race) => race.state)).toEqual(['done', 'done', 'done', 'done']);
+    const puzzle = await getSession(suite.races[3]?.sessionId ?? '');
+    expect(puzzle.workload === 'text' && puzzle.config).toMatchObject({
+      preset: 'puzzle',
+      thinking: true,
+      maxTokens: 4096,
+    });
+    // Without it a suite still needs its own values.
+    const none = await postSuite(suiteBody({ machineIds: [linuxId], maxTokens: [] }));
+    expect(none.statusCode).toBe(400);
+    expect(none.body).toContain('Give at least one Max tokens value.');
+  });
+
   it('skips a race pre-flight refuses, with its reasons, and goes on', async () => {
     const started = await startSuite({ maxTokens: [64, 40_000, 128] });
     const suite = await finished(started.id);

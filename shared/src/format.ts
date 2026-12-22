@@ -7,11 +7,9 @@ export function formatSeconds(ms: number | null): string {
 
 export function formatMsValue(ms: number | null | undefined): string {
   if (ms === null || ms === undefined) return 'n/a';
-  return ms < 10
-    ? `${ms.toFixed(1)} ms`
-    : ms < 10_000
-      ? `${Math.round(ms)} ms`
-      : `${(ms / 1000).toFixed(1)} s`;
+  // Rounded first, then the unit picked, so 9.96 reads "10 ms" and 9,999.6 reads "10.0 s".
+  if (Number(ms.toFixed(1)) < 10) return `${ms.toFixed(1)} ms`;
+  return Math.round(ms) < 10_000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
 
 export function formatRate(value: number | null | undefined, unit: string): string {

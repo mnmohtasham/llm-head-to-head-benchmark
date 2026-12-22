@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isPack } from './packs';
 import { CLOUD_PROVIDERS } from './cloud';
 import { MACHINE_SERVERS } from './engines';
 import { metricKind, metricsFor } from './compare';
@@ -254,7 +255,8 @@ export function standardPrompt(
 ): { id: string; text: string | null } | null {
   if (view.workload === 'text') {
     const c = view.config;
-    if (c.preset === 'custom') return null;
+    // A graded pack is many prompts, which LLM Bench has no place for yet.
+    if (c.preset === 'custom' || isPack(c.preset)) return null;
     const text = LONG_PRESETS.includes(c.preset) || c.prompt.length > 4000 ? null : c.prompt;
     return { id: c.preset, text };
   }
@@ -271,6 +273,9 @@ export function standardPrompt(
 /** Why a race cannot go to LLM Bench, or null when it can: only standard prompts compare. */
 export function notStandardReason(view: SessionView | StoredSession): string | null {
   if (standardPrompt(view)) return null;
+  if (view.workload === 'text' && isPack(view.config.preset)) {
+    return 'LLM Bench does not take graded HumanEval races yet. Their result file and CSV hold every grade.';
+  }
   const own =
     view.workload === 'text'
       ? 'your own prompt'
@@ -334,8 +339,9 @@ export function buildShareRecord(
   const runs = runsOf(view, machineId);
   const textConfig = view.workload === 'text' ? view.config : null;
 
+  // The grades and code scores are left out: LLM Bench has no place for them yet.
   const metrics = metricsFor(kind)
-    .filter((spec) => spec.unit !== 'text')
+    .filter((spec) => spec.unit !== 'text' && !spec.optional)
     .map((spec) => {
       const summary = stats.find((s) => s.key === spec.key)?.summaries[index];
       const values = runs.map((run) => {

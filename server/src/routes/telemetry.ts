@@ -2,6 +2,7 @@ import { textOnlyServer, type TelemetryStreamMessage } from '@duel/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { STREAM_HEADERS } from '../headers';
+import { STREAM_BACKLOG_BYTES } from '../limits';
 import { sseData, type LiveStreams } from '../live';
 import type { MachineStore } from '../store';
 import type { TelemetryHub } from '../telemetry';
@@ -43,11 +44,18 @@ export function registerTelemetryRoutes(
           .filter((m) => !m.cloud && !textOnlyServer(m.server))
           .map((m) => m.id),
       );
-      const wanted = request.query.machines?.split(',').filter((id) => known.has(id)) ?? [...known];
+      // `?machines=a&machines=b` arrives as a list, which has no `split`.
+      const asked: unknown = request.query.machines;
+      const askedIds =
+        asked === undefined ? null : [asked].flat().flatMap((part) => String(part).split(','));
+      const wanted = askedIds?.filter((id) => known.has(id)) ?? [...known];
       reply.hijack();
       const raw = reply.raw;
       raw.writeHead(200, STREAM_HEADERS);
-      const send = (message: TelemetryStreamMessage) => raw.write(sseData(message));
+      const send = (message: TelemetryStreamMessage) => {
+        if (raw.writableLength > STREAM_BACKLOG_BYTES) return close();
+        raw.write(sseData(message));
+      };
       const ids = new Set(wanted);
       const leave = telemetry.subscribe((message) => {
         if (message.type === 'sample') {
@@ -57,10 +65,10 @@ export function registerTelemetryRoutes(
         send({ ...message, statuses: message.statuses.filter((s) => ids.has(s.machineId)) });
       });
       const release = telemetry.acquire(wanted);
-      send({ type: 'status', enabled: telemetry.enabled, statuses: telemetry.statuses(wanted) });
       const heartbeat = setInterval(() => raw.write(': ping\n\n'), HEARTBEAT_MS);
       let open = true;
-      const close = () => {
+      // A function declaration, so the subscription above can close a stream that stalled.
+      function close() {
         if (!open) return;
         open = false;
         clearInterval(heartbeat);
@@ -68,7 +76,8 @@ export function registerTelemetryRoutes(
         release();
         forget();
         if (!raw.writableEnded) raw.end();
-      };
+      }
+      send({ type: 'status', enabled: telemetry.enabled, statuses: telemetry.statuses(wanted) });
       const forget = streams.add(raw, close);
       request.raw.on('close', close);
       return reply;

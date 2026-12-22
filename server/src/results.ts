@@ -74,16 +74,22 @@ export class ResultStore {
     sessions: ReadonlyArray<{ id: string; createdAt: string; finishedAt: string | null }>,
     load: (id: string) => Promise<StoredSession | null>,
     racing: () => boolean = () => false,
+    onError: (id: string, error: unknown) => void = () => undefined,
   ): Promise<number> {
     const existing = new Set(await readdir(this.dir()).catch(() => [] as string[]));
     let written = 0;
     for (const summary of sessions) {
       if (summary.finishedAt === null || existing.has(resultFileName(summary))) continue;
       while (racing()) await new Promise((resolve) => setTimeout(resolve, 1000).unref());
-      const session = await load(summary.id);
-      if (!session || session.finishedAt === null) continue;
-      await this.write(session);
-      written += 1;
+      // One race that cannot be read or written must not cost every later race its file.
+      try {
+        const session = await load(summary.id);
+        if (!session || session.finishedAt === null) continue;
+        await this.write(session);
+        written += 1;
+      } catch (error) {
+        onError(summary.id, error);
+      }
     }
     return written;
   }

@@ -177,7 +177,7 @@ export interface Vote {
 export interface RoundFlag {
   /** The machine it concerns, or null for the whole round. */
   machineId: string | null;
-  kind: 'lag' | 'coalesced' | 'failed' | 'cache' | 'length' | 'truncated' | 'split';
+  kind: 'lag' | 'coalesced' | 'failed' | 'cache' | 'length' | 'truncated' | 'split' | 'busy';
   text: string;
 }
 

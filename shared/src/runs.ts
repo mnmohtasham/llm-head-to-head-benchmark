@@ -15,6 +15,8 @@ import {
   type Workload,
 } from './session';
 import { runsOf, sessionStats, statisticWord, type Statistic } from './stats';
+import { DEFAULT_SAMPLING } from './chat';
+import { kvCacheKey, runStandardDeviations } from './standard';
 
 /**
  * One row per machine per race, for the Results tab: what the machine was, what it ran and how,
@@ -80,6 +82,12 @@ export interface DeviceRun {
   prefill: 'cold' | 'warm' | null;
   thinking: string | null;
   maxTokens: number | null;
+  /**
+   * For a text race, how this machine's run differs from the standard test of its prompt, in what
+   * it was asked and in how its model was loaded; empty when it is one. Null for the other
+   * workloads, which have no standard yet.
+   */
+  standardDiff: string[] | null;
   concurrency: number | null;
   /** The workload's settings in a few words, for transcription and image races. */
   settings: string | null;
@@ -189,6 +197,18 @@ export function deviceRuns(session: StoredSession | SessionView): DeviceRun[] {
     let quant: string | null = null;
     let engine: string | null;
     let settings: string | null = null;
+    if (text) {
+      // Sampling other than the default, so two runs that differ in it are not called like for
+      // like. The seed is sent only with cold prefill.
+      const changed = (Object.keys(DEFAULT_SAMPLING) as Array<keyof typeof DEFAULT_SAMPLING>)
+        .filter(
+          (key) =>
+            (key !== 'seed' || text.prefill === 'cold') &&
+            text.sampling[key] !== DEFAULT_SAMPLING[key],
+        )
+        .map((key) => `${key} ${text.sampling[key]}`);
+      if (changed.length > 0) settings = changed.join(', ');
+    }
     if (view.workload === 'text') {
       model = cloud
         ? (cloud.model?.id ?? null)
@@ -267,7 +287,9 @@ export function deviceRuns(session: StoredSession | SessionView): DeviceRun[] {
         metrics[row.key] = counted(done.map((run) => run.client?.finishReason ?? run.state));
         means[row.key] = metrics[row.key] ?? null;
       } else {
-        metrics[row.key] = row.summaries[i]?.median ?? null;
+        // A pass rate is an average whatever the statistic: a median of passes and fails is 0 or 100.
+        metrics[row.key] =
+          (row.passFail ? row.summaries[i]?.mean : row.summaries[i]?.median) ?? null;
         means[row.key] = row.summaries[i]?.mean ?? null;
       }
       if (row.verdict.kind === 'win' && row.verdict.leader === i) wins.push(row.key);
@@ -361,6 +383,9 @@ export function deviceRuns(session: StoredSession | SessionView): DeviceRun[] {
       prefill: text ? text.prefill : null,
       thinking,
       maxTokens: text ? text.maxTokens : null,
+      standardDiff: text
+        ? runStandardDeviations(text, view.plan, chatModel ? status : null, chatModel ? runs : [])
+        : null,
       concurrency: text && text.mode === 'throughput' ? text.concurrency : null,
       settings,
 
@@ -803,6 +828,25 @@ export function runColumns(view: RunsView, statistic: Statistic = 'median'): Run
             numeric: true,
             filter: true,
             initial: false,
+          },
+          {
+            id: 'standard',
+            label: 'Standard test',
+            group: 'Settings',
+            value: (r) =>
+              r.standardDiff === null ? null : r.standardDiff.length === 0 ? 'yes' : 'no',
+            text: (r) =>
+              r.standardDiff === null
+                ? '—'
+                : r.standardDiff.length === 0
+                  ? kvCacheKey(r.kvCache)
+                    ? `Yes, at KV cache ${r.kvCache}`
+                    : 'Yes'
+                  : `No: ${r.standardDiff.join('; ')}`,
+            numeric: false,
+            filter: true,
+            initial: false,
+            hint: 'The prompt under its standard conditions (version 2): its own Max tokens, default sampling, cold prefill, a warm-up and at least 3 rounds, on a model loaded without speculative decoding, wholly in GPU memory and with the default batch sizes. The KV cache is a setting of the test, as thinking is: only standard runs of one prompt at the same KV cache compare like for like.',
           },
         ] satisfies RunColumn[])
       : []),

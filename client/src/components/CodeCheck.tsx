@@ -327,7 +327,11 @@ export function CodeCheck({
             and may load scripts only from the public module CDNs, so a page that uses Three.js
             needs the internet. Day and Night press the page’s own button (the id{' '}
             <code>mode-day</code> or <code>mode-night</code>, or a button that says so). The pages
-            share one graphics card here, so each draws fewer frames than it would alone.
+            share one graphics card here, so each draws fewer frames than it would alone. An error’s
+            line is its line in the file the model wrote, as Save .html saves it; what a browser
+            extension, MetaMask say, reports from inside a frame is not counted. A file the page
+            cannot load counts against the model when its address is wrong, and not when this
+            browser cannot reach the CDN at all.
           </p>
           {showing ? (
             <div
@@ -396,6 +400,19 @@ export function CodeCheck({
                           <li key={index}>{message}</li>
                         ))}
                       </ul>
+                    ) : null}
+                    {status && status.network.length > 0 ? (
+                      <div className="preview-network" data-testid="preview-network" role="note">
+                        <p>
+                          A network problem, not counted against the model: this browser could not
+                          reach the CDN, so the page could not load its library.
+                        </p>
+                        <ul>
+                          {status.network.map((message, index) => (
+                            <li key={index}>{message}</li>
+                          ))}
+                        </ul>
+                      </div>
                     ) : null}
                   </article>
                 );

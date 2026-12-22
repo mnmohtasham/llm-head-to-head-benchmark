@@ -37,11 +37,13 @@ export function LmModelPane({ machine, addLog }: Props) {
   const [view, setView] = useState<LmModelsView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [busy, setBusy] = useState<Busy | null>(null);
+  const [ownBusy, setBusy] = useState<Busy | null>(null);
+  /** A load this pane did not start, or started before the tab was left: the server names it. */
+  const [since, setSince] = useState<{ name: string; startedAt: number } | null>(null);
   const [last, setLast] = useState<LastLoad | null>(null);
   const [dialog, setDialog] = useState<{ key: string | null } | null>(null);
   const [unloading, setUnloading] = useState(false);
-  const now = useNow(busy ? 250 : 30_000);
+  const now = useNow(ownBusy || view?.loading ? 250 : 30_000);
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -59,6 +61,23 @@ export function LmModelPane({ machine, addLog }: Props) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const loadingName = view?.loading ?? null;
+  const watching = ownBusy === null && loadingName !== null;
+  useEffect(() => {
+    if (!watching) return;
+    // Counted from when this pane first saw it; the server does not say when it began.
+    setSince((seen) =>
+      seen?.name === loadingName ? seen : { name: loadingName ?? '', startedAt: Date.now() },
+    );
+    const timer = setInterval(() => void refresh(), 2000);
+    return () => clearInterval(timer);
+  }, [watching, loadingName, refresh]);
+  const busy: Busy | null =
+    ownBusy ??
+    (loadingName !== null
+      ? { kind: 'load', name: loadingName, startedAt: since?.startedAt ?? Date.now() }
+      : null);
 
   const log = (tone: NewLogEntry['tone'], text: string) =>
     addLog({ machineName: machine.name, color: machine.color, tone, text });

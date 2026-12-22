@@ -238,7 +238,8 @@ export function TranscribePage({ machines, loadError, log, addLog }: Props) {
   );
 
   const onFile = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+    const input = event.target;
+    const file = input.files?.[0];
     if (!file) return;
     race.setFormError(null);
     setUploading(true);
@@ -253,6 +254,8 @@ export function TranscribePage({ machines, loadError, log, addLog }: Props) {
       });
     } catch (error) {
       race.setFormError(`The upload failed. ${messageOf(error)}`);
+      // Cleared, so choosing the same file again starts a new upload.
+      input.value = '';
     } finally {
       setUploading(false);
     }

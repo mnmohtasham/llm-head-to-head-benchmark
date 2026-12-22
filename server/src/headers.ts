@@ -1,3 +1,5 @@
+import { PREVIEW_CDNS } from '@duel/shared';
+
 /**
  * Sent with every response. The page runs only its own scripts and styles, talks only to this
  * server, can never be framed by another site, and names no page in the Referer it sends on.
@@ -25,14 +27,9 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /** Where a previewed page may load scripts from: the module CDNs the coding tasks name. */
-const PREVIEW_CDNS = [
-  'https://cdn.jsdelivr.net',
-  'https://unpkg.com',
-  'https://esm.sh',
-  'https://cdnjs.cloudflare.com',
-  'https://ga.jspm.io',
-  'https://cdn.skypack.dev',
-].join(' ');
+const CDN_SOURCES = Object.keys(PREVIEW_CDNS)
+  .map((host) => `https://${host}`)
+  .join(' ');
 
 /**
  * The headers for a page a model wrote. The code in it is not ours, so it runs as a stranger: the
@@ -45,12 +42,12 @@ export const PREVIEW_HEADERS: Readonly<Record<string, string>> = {
   'content-security-policy': [
     'sandbox allow-scripts allow-pointer-lock',
     "default-src 'none'",
-    `script-src 'unsafe-inline' blob: ${PREVIEW_CDNS}`,
+    `script-src 'unsafe-inline' blob: ${CDN_SOURCES}`,
     "style-src 'unsafe-inline'",
     'img-src data: blob:',
     'media-src data: blob:',
     'font-src data:',
-    `connect-src data: blob: ${PREVIEW_CDNS}`,
+    `connect-src data: blob: ${CDN_SOURCES}`,
     'worker-src blob:',
     "base-uri 'none'",
     "form-action 'none'",

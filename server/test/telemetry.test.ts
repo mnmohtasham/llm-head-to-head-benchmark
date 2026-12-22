@@ -188,6 +188,69 @@ describe('telemetry in a race', () => {
     expect(idle).toBeLessThan(20);
   });
 
+  const finished = async (id: string, until: (view: SessionView) => boolean) => {
+    for (let i = 0; i < 400; i += 1) {
+      const view = (
+        await ctx.app.inject({ method: 'GET', url: `/api/sessions/${id}` })
+      ).json<SessionView>();
+      if (until(view)) return view;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error('the race did not get there');
+  };
+  const twoRounds = async () => {
+    const started = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/sessions',
+      payload: {
+        workload: 'text',
+        machineIds: [machineId],
+        config: {
+          prompt: 'Why is the sky blue?',
+          maxTokens: 64,
+          thinking: false,
+          reasoningEffort: null,
+        },
+        plan: { rounds: 2, warmup: false, settleMs: 1600, sequencing: 'concurrent' },
+      },
+    });
+    return started.json<SessionView>().id;
+  };
+  const busy = (view: SessionView) =>
+    view.rounds.flatMap((round) => round.flags).filter((flag) => flag.kind === 'busy');
+
+  it('flags no busy GPU when only the race used it, even just after a round', async () => {
+    await control({ stream: { startupMs: 50, tokenMs: 20, answerTokens: 30 } });
+    const view = await finished(await twoRounds(), (v) => v.finishedAt !== null);
+    expect(view.rounds).toHaveLength(2);
+    expect(busy(view)).toEqual([]);
+  });
+
+  it('flags a GPU that something else kept busy in the pause before a request', async () => {
+    await control({ stream: { startupMs: 50, tokenMs: 50, answerTokens: 50 } });
+    const id = await twoRounds();
+    await finished(id, (v) => v.rounds[0]?.finishedAt != null);
+    // Another program's request, straight to the machine, through the pause before round 2.
+    const other = await fetch(`${mock.url}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${KEY}` },
+      body: JSON.stringify({
+        model: 'other',
+        stream: true,
+        messages: [{ role: 'user', content: 'Something else' }],
+      }),
+    });
+    const draining = other.text();
+    const view = await finished(id, (v) => v.finishedAt !== null);
+    await draining;
+    const flags = busy(view);
+    expect(flags).toHaveLength(1);
+    expect(flags[0]).toMatchObject({ machineId, kind: 'busy' });
+    expect(flags[0]?.text).toMatch(/^Linux's GPU was \d+% busy in the pause before its request/);
+    // Round 1 had no pause before it, so it is not judged.
+    expect(view.rounds[0]?.flags.some((flag) => flag.kind === 'busy')).toBe(false);
+  }, 20_000);
+
   it('records nothing when telemetry is off', async () => {
     await ctx.app.inject({ method: 'PUT', url: '/api/settings', payload: { telemetry: false } });
     const view = await race();

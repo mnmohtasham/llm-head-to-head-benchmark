@@ -1,8 +1,11 @@
 import {
   CLOUD_INFO,
+  DEFAULT_PLAN,
   MAX_CONCURRENCY,
   MAX_SUITE_RACES,
   PRESETS,
+  STANDARD_SUITES,
+  suggestedMaxTokens,
   SUITE_PRESET_IDS,
   suiteRequestSchema,
   suiteSize,
@@ -14,6 +17,7 @@ import {
   type ModelStatus,
   type PrefillMode,
   type ReasoningEffort,
+  type StandardSuite,
   type Suite,
   type SuitePresetId,
   type SuiteSummary,
@@ -102,6 +106,8 @@ export function SuitesPage({ machines, loadError }: Props) {
   /** Keys of the thinking settings picked; null until the user picks, then the first offered. */
   const [thinking, setThinking] = useState<string[] | null>(null);
   const [maxTokens, setMaxTokens] = useState('512, 2048');
+  /** Each race takes its prompt's standard Max tokens, unless the user gives values. */
+  const [standardTokens, setStandardTokens] = useState(true);
   const [mode, setMode] = useState<TextMode>('latency');
   const [concurrency, setConcurrency] = useState('4');
   const [prefill, setPrefill] = useState<PrefillMode>('cold');
@@ -239,13 +245,19 @@ export function SuitesPage({ machines, loadError }: Props) {
   ];
   const thinkingKeys = thinking ?? (thinkingOptions[0] ? [thinkingOptions[0].key] : []);
   const chosenThinking = thinkingOptions.filter((option) => thinkingKeys.includes(option.key));
-  const tokenValues = parseTokens(maxTokens);
-  const count = suiteSize({ presets, thinking: chosenThinking, maxTokens: tokenValues });
+  const tokenValues = standardTokens ? [] : parseTokens(maxTokens);
+  const count = suiteSize({
+    presets,
+    thinking: chosenThinking,
+    maxTokens: tokenValues,
+    standardMaxTokens: standardTokens,
+  });
 
   const draft = suiteRequestSchema.safeParse({
     machineIds: chosenIds,
     presets,
     thinking: chosenThinking.map((option) => option.value),
+    standardMaxTokens: standardTokens,
     maxTokens: tokenValues,
     plan: plan.value,
     mode,
@@ -274,6 +286,18 @@ export function SuitesPage({ machines, loadError }: Props) {
         ? current.filter((x) => x !== key)
         : thinkingOptions.map((o) => o.key).filter((x) => x === key || current.includes(x)),
     );
+  };
+  /** A standard suite: its prompts and thinking settings, at the standard conditions. */
+  const fillStandard = (suite: StandardSuite) => {
+    setPresets(SUITE_PRESET_IDS.filter((id) => suite.presets.includes(id)));
+    const offered = new Set(thinkingOptions.map((option) => option.key));
+    const keys = suite.thinking.map(thinkingKey).filter((key) => offered.has(key));
+    // Models that cannot think, or always do, race at the one setting they have.
+    setThinking(keys.length > 0 ? keys : null);
+    setStandardTokens(true);
+    setMode('latency');
+    setPrefill('cold');
+    plan.fill(DEFAULT_PLAN);
   };
   const toggleMachine = (id: string) =>
     setSelected((current) => {
@@ -414,6 +438,32 @@ export function SuitesPage({ machines, loadError }: Props) {
             />
 
             <div className="field">
+              <span className="field-label" id="suite-standard-label">
+                Standard suites
+              </span>
+              <div className="toggle-chips" role="group" aria-labelledby="suite-standard-label">
+                {STANDARD_SUITES.map((suite) => (
+                  <button
+                    key={suite.id}
+                    type="button"
+                    className="toggle-chip"
+                    onClick={() => fillStandard(suite)}
+                    disabled={busy}
+                    title={suite.description}
+                    data-testid={`standard-suite-${suite.id}`}
+                  >
+                    {suite.label}
+                  </button>
+                ))}
+              </div>
+              <p className="field-hint">
+                Each fills the form below with its prompts at the standard conditions: every
+                prompt&apos;s own Max tokens, default sampling, cold prefill, a warm-up and 3
+                rounds. Change anything afterwards.
+              </p>
+            </div>
+
+            <div className="field">
               <span className="field-label" id="suite-presets-label">
                 Prompts
               </span>
@@ -468,18 +518,52 @@ export function SuitesPage({ machines, loadError }: Props) {
                 ) : null}
               </div>
               <div className="field">
-                <label htmlFor="suite-max-tokens">Max tokens</label>
-                <input
-                  id="suite-max-tokens"
-                  inputMode="numeric"
-                  value={maxTokens}
-                  onChange={(event) => setMaxTokens(event.target.value)}
+                <Toggle
+                  labelId="suite-tokens-mode-label"
+                  label="Max tokens"
+                  options={[
+                    ['standard', 'Standard'],
+                    ['own', 'Your own'],
+                  ]}
+                  value={standardTokens ? 'standard' : 'own'}
+                  onChange={(value) => setStandardTokens(value === 'standard')}
                   disabled={busy}
-                  aria-describedby="suite-max-tokens-hint"
                 />
-                <p className="field-hint" id="suite-max-tokens-hint">
-                  One or more values, separated by commas: 512, 2048. Thinking counts.
-                </p>
+                {standardTokens ? (
+                  <p className="field-hint" data-testid="suite-standard-tokens">
+                    Each race takes its prompt&apos;s standard value:{' '}
+                    {presets
+                      .map((id) => {
+                        const values = [
+                          ...new Set(
+                            chosenThinking.map((option) =>
+                              suggestedMaxTokens(id, option.value.thinking),
+                            ),
+                          ),
+                        ];
+                        const label = PRESETS.find((p) => p.id === id)?.label ?? id;
+                        return `${label} ${values.map((n) => n.toLocaleString('en-US')).join(' or ')}`;
+                      })
+                      .join(', ')}
+                    .
+                  </p>
+                ) : (
+                  <>
+                    <input
+                      id="suite-max-tokens"
+                      aria-label="Max tokens values"
+                      inputMode="numeric"
+                      value={maxTokens}
+                      onChange={(event) => setMaxTokens(event.target.value)}
+                      disabled={busy}
+                      aria-describedby="suite-max-tokens-hint"
+                    />
+                    <p className="field-hint" id="suite-max-tokens-hint">
+                      One or more values, separated by commas: 512, 2048. Every prompt is raced at
+                      each. Thinking counts.
+                    </p>
+                  </>
+                )}
               </div>
             </div>
 
@@ -546,7 +630,9 @@ export function SuitesPage({ machines, loadError }: Props) {
             >
               {plural(count, 'race', 'races')}: {plural(presets.length, 'prompt', 'prompts')} ×{' '}
               {plural(chosenThinking.length, 'thinking setting', 'thinking settings')} ×{' '}
-              {plural(tokenValues.length, 'Max tokens value', 'Max tokens values')}
+              {standardTokens
+                ? 'each prompt’s standard Max tokens'
+                : plural(tokenValues.length, 'Max tokens value', 'Max tokens values')}
               {count > MAX_SUITE_RACES
                 ? `. A suite runs at most ${MAX_SUITE_RACES}.`
                 : chosen.length > 0 && requests > 0
@@ -605,7 +691,12 @@ export function SuitesPage({ machines, loadError }: Props) {
                       </span>
                       <span>{plural(s.races, 'race', 'races')}</span>
                     </p>
-                    <p className="session-prompt">{s.label}</p>
+                    <p className="session-prompt">
+                      {s.standard ? (
+                        <span className="suite-standard-tag">{s.standard} · standard</span>
+                      ) : null}
+                      {s.label}
+                    </p>
                     <p className="session-machines">
                       {s.machines.map((m) => (
                         <span key={m.id} className="session-machine" style={{ color: m.color }}>

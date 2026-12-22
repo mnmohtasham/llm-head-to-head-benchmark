@@ -125,6 +125,8 @@ export function ResultsPage() {
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [unfinished, setUnfinished] = useState(false);
   const [sort, setSort] = useState<Sort>({ id: 'date', dir: 'desc' });
+  /** Opened by hand, the extra filters stay open when the last of them is cleared. */
+  const [moreOpen, setMoreOpen] = useState(false);
   const [picked, setPicked] = useState<Partial<Record<RunsView, string[] | null>>>({});
   const [statistic, setStatisticState] = useState<Statistic>(savedStatistic);
   const [share, setShare] = useState<ShareSettingsView | null>(null);
@@ -511,7 +513,11 @@ export function ResultsPage() {
                 </div>
               ) : null}
               {moreFacets.length > 0 ? (
-                <details className="results-columns" open={moreActive > 0}>
+                <details
+                  className="results-columns"
+                  open={moreOpen || moreActive > 0}
+                  onToggle={(event) => setMoreOpen(event.currentTarget.open)}
+                >
                   <summary>More filters{moreActive > 0 ? ` (${moreActive} set)` : ''}</summary>
                   <div className="results-facets results-more">
                     {moreFacets.map((facet) => (

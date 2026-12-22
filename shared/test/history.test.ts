@@ -36,7 +36,13 @@ describe('which runs make a history', () => {
     const thinking = on(3, { thinking: 'on, low' });
     expect(inHistoryOf(anchor, otherPrompt, filter)).toBe(false);
     expect(inHistoryOf(anchor, thinking, filter)).toBe(false);
-    const any = { samePrompt: false, sameThinking: false, sameConcurrency: false };
+    const any = {
+      samePrompt: false,
+      sameThinking: false,
+      sameConcurrency: false,
+      sameKvCache: false,
+      standardOnly: false,
+    };
     expect(inHistoryOf(anchor, otherPrompt, any)).toBe(true);
     expect(inHistoryOf(anchor, thinking, any)).toBe(true);
     expect(inHistoryOf(anchor, thinking, { ...any, sameThinking: true })).toBe(false);
@@ -104,7 +110,7 @@ describe('the series', () => {
 
   it('follows the headline numbers of every kind', () => {
     expect(HISTORY_METRICS).toEqual({
-      text: ['decode', 'ttft'],
+      text: ['decode', 'ttft', 'pass', 'codeScore'],
       throughput: ['aggregate', 'ttftMedian'],
       transcribe: ['rtf'],
       image: ['stepsPerSec'],
@@ -122,6 +128,18 @@ describe('the series', () => {
         metrics: { rtf, rtfServer: serverRtf },
         means: { rtf, rtfServer: serverRtf },
       });
+    // A text history whose runs were never graded has no pass-rate chart.
+    const plain = [on(1), on(2)];
+    expect(runHistory(plain, plain[0]!).series.map((one) => one.key)).toEqual(['decode', 'ttft']);
+    const graded = [
+      on(1, { metrics: { decode: 40, ttft: 150, pass: 75 } }),
+      on(2, { metrics: { decode: 41, ttft: 151, pass: 80 } }),
+    ];
+    expect(runHistory(graded, graded[0]!).series.map((one) => one.key)).toEqual([
+      'decode',
+      'ttft',
+      'pass',
+    ]);
     const runs = [stt(1, 20, 24), stt(2, 18, 21)];
     const [rtf] = runHistory(runs, runs[0]!).series;
     expect(rtf).toMatchObject({ key: 'rtf', serverKey: 'rtfServer', label: 'Real-time factor' });
@@ -219,7 +237,10 @@ describe('what changed between runs', () => {
         gpuMemoryMode: 'offload',
       }),
     ];
-    const history = runHistory(runs, runs[0]!);
+    // The KV cache is a setting of the test, so a history keeps to one unless told otherwise.
+    const anyKv = { ...DEFAULT_HISTORY_FILTER, sameKvCache: false };
+    expect(runHistory(runs, runs[0]!).runs).toHaveLength(3);
+    const history = runHistory(runs, runs[0]!, anyKv);
     expect(history.changes.map((c) => [c.index, c.text])).toEqual([
       [2, 'Unsloth Studio 0.1.815-beta → 0.1.820 on 2026-10-03'],
       [2, 'llama.cpp b9601 → b9650 on 2026-10-03'],
@@ -245,7 +266,7 @@ describe('what changed between runs', () => {
         metrics: { decode: 40, decodeServer: null, ttft: 100, ttftServer: null },
       }),
     ];
-    const { marks } = runHistory(runs, runs[0]!);
+    const { marks } = runHistory(runs, runs[0]!, { ...DEFAULT_HISTORY_FILTER, sameKvCache: false });
     expect(marks.map((m) => [m.number, m.index, m.changes.map((c) => c.field)])).toEqual([
       [1, 1, ['studio', 'llamaCpp']],
       [2, 3, ['kvCache']],
@@ -264,7 +285,13 @@ describe('what changed between runs', () => {
 
   it('lists what the runs were asked differently once the history takes any prompt', () => {
     const runs = [on(1), on(2, { prompt: '8K', promptText: 'On Liberty…', maxTokens: 2048 })];
-    const any = { samePrompt: false, sameThinking: false, sameConcurrency: false };
+    const any = {
+      samePrompt: false,
+      sameThinking: false,
+      sameConcurrency: false,
+      sameKvCache: false,
+      standardOnly: false,
+    };
     expect(runHistory(runs, runs[0]!, any).changes.map((c) => c.text)).toEqual([
       'Prompt Short → 8K on 2026-10-02',
       'Max tokens 512 → 2,048 on 2026-10-02',

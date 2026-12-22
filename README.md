@@ -213,7 +213,9 @@ machines picked. Opening a past race fills the form with its settings.
   length** asks for an essay of at least 3,000 words, so every machine writes exactly **Max
   tokens** and output length drops out of the comparison, as long as Max tokens is shorter than
   the essay: keep it at about 2,000 or less. A machine that finishes first is flagged. With thinking
-  off it compares hardware most cleanly. **Custom** is your own prompt.
+  off it compares hardware most cleanly. **HumanEval** and **HumanEval · quick** are graded coding
+  tests, one problem a round; see [Code correctness](#code-correctness-humaneval). **Custom** is
+  your own prompt.
 - **Prefill** is **Cold** by default: a fresh line starts each round's prompt and a fixed seed is
   sent, so no machine can reuse a cached prompt. llama.cpp turns its cache off for seeded
   requests, and the nonce defeats MLX's cache. **Warm** sends the same prompt every round and no
@@ -226,6 +228,79 @@ machines picked. Opening a past race fills the form with its settings.
   length**, or run more rounds.
 - **Sampling** holds temperature, top-p, top-k, min-p, repetition penalty and seed. Every field
   goes to every machine, so server defaults can never differ.
+
+### Standard tests
+
+A number means something only next to another number measured the same way. Tools that measure
+language models differ in what they call a token per second and in the prompt behind it, so Model
+Duel fixes both: a **standard test** is one of the standard prompts under its standard conditions
+(version 2). The point is that two standard runs differ only in the model and the machine, so a
+standard run from today compares with one from last month.
+
+| Prompt | Max tokens, thinking off | Max tokens, thinking on | What it shows |
+| --- | --- | --- | --- |
+| Short | 256 | 2,048 | the wait for a short answer |
+| Puzzle | 1,024 | 4,096 | reasoning |
+| Code | 2,048 | 4,096 | a small function with tests |
+| 8K | 512 | 512 | reading a long prompt; needs a context of 8,192 |
+| 32K | 2,048 | 2,048 | reading a very long prompt; needs a context of 32,768 |
+| Island · medium, large, day and night | 16,000 | 24,000 | a whole page of code; needs a context of 32,768 |
+| Fixed length | 512 | 512 | the machine alone: every machine writes the same number of tokens |
+| HumanEval, HumanEval · quick | 2,048 | 8,192 | code that works: pass@1 on hidden tests, one problem a round |
+
+The other conditions are the same for every prompt: the default sampling (temperature 0.6, top-p
+0.95, top-k 20, min-p 0, seed 42), **Cold** prefill, a **Warm-up**, and at least **3 rounds**.
+Thinking, the reasoning effort, the mode and the order of the machines are settings of a test, so
+"Short, thinking on" and "Short, thinking off" are two standard tests, not one test and a deviation.
+
+Version 2 adds how each machine loaded its model, since a load setting can move a number more than
+the hardware does. One load setting is part of the test instead, as thinking is: the **KV cache**
+type. A quantized cache (q8_0, q4_0) is how a large model fits a small GPU, so a run at q4_0 can
+be a standard test, but it compares only with standard runs at q4_0, never with one at the default
+f16. The race note, the Results tab's **Standard test** column ("Yes, at KV cache q4_0"), History
+(**Same KV cache**, ticked by default) and the suite score all keep to one KV cache. The other load
+settings must be at the standard:
+
+| Load setting | Standard | Why |
+| --- | --- | --- |
+| Speculative decoding (MTP, a draft model, n-gram) | off | it speeds decoding by how many drafts the text lets the model keep, so it measures the text as well |
+| Layers on the GPU | all of them, none on the CPU, no expert layers kept on the CPU | part on the CPU measures the CPU and its memory |
+| Prompt batch and micro-batch sizes | the server's default | they set how fast a long prompt is read |
+| Extra llama-server arguments | none | they can change anything |
+
+Only what a server reports counts. Unsloth Studio reports all of these. Ollama says how much of the
+model is in GPU memory, and LM Studio, vLLM and SGLang say none of them, so a run on those servers
+can be standard without Model Duel knowing its load. Their pre-flight notes say so.
+
+Under the scoreboard of a finished text race a line says **Standard test**, or names what differs,
+the request first and then each machine whose load differs: "Not a standard test: Max tokens 300,
+where the standard is 256; lenovo loaded with speculative decoding on (auto, mtp), KV cache q4_0."
+The **Results** tab has a **Standard test** column and filter, off until you pick it under
+**Columns**, judged per machine. Compare a machine with another, or with itself last month, on
+standard runs of the same prompt and thinking setting: **History** keeps to standard runs when it
+starts from one (see [History of a machine](#history-of-a-machine)). Races from before this version
+are judged the same way, from what they were asked for and the status each machine reported just
+before them, so a race that was standard under version 1 may not be under version 2. Each result
+file says, per machine, which version judged it and what differed (see
+[Result files](#result-files)).
+
+Every standard prompt's text is frozen: a test fails if one changes, because every earlier run of
+it would stop comparing with every later one. A new text gets a new preset id instead.
+
+How Model Duel's numbers map to the names other tools use:
+
+| Model Duel | Elsewhere | Measured as |
+| --- | --- | --- |
+| Time to first token | TTFT | request sent to the first token of any kind |
+| First answer word | time to first answer token | request sent to the first token that is not thinking |
+| Decode speed | 1 ÷ inter-token latency (ITL), also time per output token (TPOT) as GenAI-Perf counts it | (tokens − 1) ÷ (last token − first token), so the wait for the first token is left out |
+| End-to-end speed | output speed (Artificial Analysis), per-user tokens per second | output tokens, thinking included, ÷ the whole request |
+| Prompt processing | prompt eval, `pp` in llama-bench | the server's own prompt tokens per second |
+| Throughput (throughput mode) | system tokens per second | every request's output tokens ÷ first request sent to last one done |
+
+Each cell of the comparison shows its rounds' range, standard deviation and, as **±%**, the
+standard deviation as a share of the average. A metric whose rounds vary by more than 5 percent is
+marked **noisy**: run more rounds, or look for something else using the machine.
 
 ### Check the code
 
@@ -260,6 +335,48 @@ is not a measurement of the machine that wrote them.
 
 The score is worked out from the stored answer whenever you open a race; it is not in the result
 file, the exports or a run sent to a results service.
+
+### Code correctness: HumanEval
+
+The **HumanEval** and **HumanEval · quick** prompts test whether a model's code works, the way
+other tools and model cards report it: HumanEval's Python problems (OpenAI, MIT licence), each
+answer run against the problem's own hidden tests, and the share solved as **pass@1**. A number
+from here sits next to the ones EvalPlus, BenchLoop, lm-evaluation-harness and model cards publish,
+with two differences worth knowing: Model Duel asks with the app's sampling (temperature 0.6,
+seed 42) where some report greedy decoding, and with thinking on when you ask for it.
+
+- **HumanEval** asks all 164 problems; **HumanEval · quick** a fixed 41, every fourth one, for a
+  first look in a fraction of the time. The quick set's pass@1 estimates the full one's, within
+  its interval.
+- A race asks **one problem a round**, the same problem of every machine at the same time, so
+  **Rounds** is set by the test (164 or 41) and the speed numbers are measured as in any race.
+  Graded tests run in latency mode.
+- Each model gets EvalPlus's instruction for chat models: write a self-contained Python script in
+  a code block for the problem's signature and docstring.
+- When a round ends, before the next one starts, each answer is graded: the last Python code block
+  that defines the function (the problem's own imports added, the signature added when only a body
+  came), then the problem's tests and `check()`. **Passed**, **Failed a test**, **Did not run** (the
+  code raised before the tests, a syntax error for example), **Timed out** (10 seconds) or **No
+  code**. Thinking is never graded.
+- The code runs in a **sandbox**: Python compiled to WebAssembly (Pyodide), in a process of its
+  own that may read nothing but Pyodide's files, write nothing, start nothing, see none of the
+  app's settings or keys, and is killed when it runs too long (see [Security](#security)).
+
+When the race ends, **HumanEval: hidden tests** shows each machine's problems passed, pass@1 with
+its 95% interval (Wilson), and how the rest went wrong. Between two machines, a winner needs more
+than a higher rate: an exact McNemar test on the problems one solved and the other did not must
+say the gap is unlikely to be chance (p < 0.05), so the comparison row says **Tie** for two models
+that solve nearly the same problems. The **Rounds** table marks each problem ✓ or ✗ per machine,
+and a round's **Measurements** say which problem it was and why it failed.
+
+**Tests passed** is a column in the **Results** tab, a chart in **History**, a headline of a suite
+that holds HumanEval (the standard suite **Code correctness** runs HumanEval · quick with thinking
+off and on), and in each result file, run by run (`grade`). Races of these prompts are not sent to
+LLM Bench yet.
+
+For the island prompts the **Code check** score is kept too: worked out on the server when each
+round ends and stored with the run, it is the **Code check score** column in Results and a chart in
+History, so a model's code quality can be followed over time like its speed.
 
 ### Throughput mode
 
@@ -332,10 +449,13 @@ One race is noisy, so a race runs several rounds and sums them up by their media
 
 The **Comparison** table shows the medians or averages, with the range and standard deviation
 under each. A machine wins a row only when its median (or average) is more than 10 percent better,
-or its range does not overlap the runner-up's; otherwise the row says **Tie**. Failed rounds and the warm-up never
+or, once both machines have 5 rounds or more, its range does not overlap the runner-up's (with
+fewer rounds, two equal machines' ranges miss each other by chance too often); otherwise the row says **Tie**. Failed rounds and the warm-up never
 count. The **Rounds** table has a row per round with each machine's first word, speed and round
-trip, and flags a round when this computer was too busy, when many chunks arrived together, or when
-a machine failed. Pick a row to see that round in the panes.
+trip, and flags a round when this computer was too busy, when many chunks arrived together, when
+a machine failed, or, with **Telemetry** on, when a machine's GPU was already more than 25 percent
+busy in the pause before its request (the median of the pause's readings, after its first half
+second), which means another program was using it. Pick a row to see that round in the panes.
 
 Each machine has a pane, two to four across, wrapping beyond that:
 
@@ -447,6 +567,9 @@ race's report downloads it.
   private custom prompt before sharing.
 - Each file carries a SHA-256 checksum of its content. `npm run verify-result -- <file>` checks a
   file against the format and the checksum.
+- For a text race, each machine's entry says whether its run was a standard test, under which
+  version of the standard conditions, what kept it from being one, and the KV cache it ran
+  (`machines[].standard`).
 - **Raw JSON** downloads the session as the app stores it, for debugging.
 
 Every race is saved in `data/sessions/`, one file each, with the raw timing of every token. The
@@ -686,10 +809,16 @@ in one table at the end.
 
 1. Tick the machines. Every race of the suite runs on all of them.
 2. Pick one or more **Prompts**. A suite takes the standard prompts only (Short, 8K, 32K, Puzzle,
-   Code, Island · medium, Island · large, Fixed length), so every race compares with the others and with LLM Bench.
+   Code, Island · medium, Island · large, Island · day and night, Fixed length), so every race
+   compares with the others and with LLM Bench. A **standard suite** fills the form in one click:
+   **Quick** (Short and Fixed length, thinking off), **Speed** (Fixed length and 8K, thinking off:
+   the machine, not the model), **Coding** (Code and Island · day and night, thinking off and on)
+   and **Full** (every standard prompt, thinking off). Change anything afterwards.
 3. Pick one or more **Thinking** settings: **Off**, **On** at the model's own effort, or **On** at
    an effort level, such as **On, low**, where every picked model offers the same levels.
-4. Give one or more **Max tokens** values, separated by commas: `512, 2048`.
+4. Leave **Max tokens** on **Standard**, and every race takes the value that suits its prompt
+   and thinking setting (see [Standard tests](#standard-tests)), or pick **Your own** and give one
+   or more values, separated by commas: `512, 2048`; every prompt is then raced at each.
 5. Set what every race shares: **Mode** (latency, or throughput with **Requests at once**),
    **Prefill**, **Rounds**, **Sum up rounds by**, **Warm-up**, **Pause between rounds** and
    **Order**. Sampling is the default: temperature 0.6, top-p 0.95, top-k 20, min-p 0.
@@ -699,6 +828,25 @@ in one table at the end.
    **Text** tab, and the table filling in as races end.
 
 Each race goes through pre-flight first, exactly as from the Text tab.
+
+When a suite ends, a **Suite score** sums each machine up on its own: per headline number, the
+geometric mean of the machine's numbers over the suite's races, in the number's own unit, such as
+"Decode speed 41.7 tok/s". It needs no other machine, so one machine alone has a score, and adding
+or dropping a machine does not move anyone else's. That is what makes it the number to follow over
+time. A score **compares over time** (Yes) only when the suite is one of the standard suites run
+as such (its prompts and thinking settings, standard Max tokens, latency mode, cold prefill, a
+warm-up, at least 3 rounds, medians), every race finished for that machine, and every race was a
+standard test, with one KV cache throughout; otherwise the column says why not. Compare it with the
+same standard suite's score under the same standard version, at the same KV cache (shown under the
+machine's name), from the same kind of numbers (server or Model Duel, shown under each value). **Past suites** marks a standard suite with its name, and **Download score CSV** saves
+the score.
+
+When a suite ends with two or more machines, a **Suite index** sums it up too: one percentage per
+machine and headline number. In each race a machine's number is set against the best machine's in
+that race, and the index is the geometric mean of those ratios, so 100% means best in every race
+and 50% means half as good on the whole. The geometric mean ranks machines the same whichever one
+is taken as the reference, and keeps a long prompt's large numbers from outweighing a short one's.
+A race counts for a number only when every machine has it. **Download index CSV** saves it.
 
 - A race pre-flight refuses, such as a prompt and Max tokens that do not fit a machine's context,
   is **skipped**, with pre-flight's reasons under the table, and the suite goes on.
@@ -806,8 +954,13 @@ is ticked.
 **History**, after the machine's name in a row or under a run in a comparison, shows every
 finished run of that machine with the same model, quant and engine, oldest to newest. Ticked by
 default, **Same prompt** and **Same thinking** keep only the runs asked the same thing as the run
-you started from; untick them to take in the others. Throughput adds **Same requests at once**,
-and transcription and image races have **Same settings** instead.
+you started from, and **Same KV cache** only the runs whose model ran the same KV cache type (the
+default and f16 are the same); untick them to take in the others, for example to see what moving
+from f16 to q4_0 did. Throughput adds **Same requests at once**,
+and transcription and image races have **Same settings** instead. When the run you started from
+was a [standard test](#standard-tests), **Standard tests only**, ticked by default, keeps out runs
+that were asked or loaded differently, so a run with speculative decoding on cannot pass for the
+machine getting faster.
 
 - A chart for each headline number shows one point per run in race order: decode speed and time
   to first token for text, aggregate speed and the median request's time to first token for
@@ -887,6 +1040,12 @@ the full picture and how to report a vulnerability.
   this computer's name, which stops DNS rebinding; `--allow-host` or `DUEL_ALLOW_HOSTS` adds a
   name. Requests that change anything are refused when a browser says another site made them.
   Every answer carries a strict Content-Security-Policy, and no other site can frame the page.
+- **Graded code.** A HumanEval answer's Python runs in Pyodide (WebAssembly) in a child process
+  started with Node's permission model: it reads only Pyodide's own files, writes no file, starts
+  no process or worker, has code generation from strings turned off and an empty environment, and
+  is killed after 10 seconds. The bridges from Python to JavaScript are removed. Node 22's
+  permission model cannot block the network, so code that found another way into JavaScript could
+  still connect out; grade answers from servers you trust.
 - **Untrusted answers.** What machines, providers and the results service send is read with size
   limits and never shown as HTML in the app's own page. A page a model wrote runs only when you
   press **Run the pages**, in a sandboxed frame with an origin of its own: it cannot read the app

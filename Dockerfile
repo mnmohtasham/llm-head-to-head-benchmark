@@ -50,6 +50,9 @@ WORKDIR /app
 COPY --from=runtime-deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY --from=build /app/server/dist ./server/dist
+# The code grader's sandbox runs as its own process, from this file.
+COPY --from=build /app/server/grader ./server/grader
+COPY --from=build /app/LICENSE /app/THIRD_PARTY_NOTICES.md /app/server/src/presets/HUMANEVAL-LICENSE ./licenses/
 COPY --from=build /app/client/dist ./client/dist
 # Owned by the app's user, so a new volume mounted here starts writable.
 RUN mkdir -p /app/data && chown node:node /app/data

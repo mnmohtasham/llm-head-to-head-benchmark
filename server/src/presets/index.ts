@@ -1,8 +1,20 @@
-import { LONG_INSTRUCTION, presetPrompt, PRESETS, type TextConfig } from '@duel/shared';
+import {
+  codePrompt,
+  isPack,
+  LONG_INSTRUCTION,
+  presetPrompt,
+  PRESETS,
+  type TextConfig,
+} from '@duel/shared';
+import { packProblem } from '../packs';
 import { ON_LIBERTY } from './on-liberty';
 
-/** The prompt a text config sends, with the preset's text filled in. */
+/**
+ * The prompt a text config sends, with the preset's text filled in. A pack sends one problem a
+ * round; this is its first, which pre-flight counts and the race keeps as its prompt.
+ */
 export function resolvePrompt(config: Pick<TextConfig, 'preset' | 'prompt'>): string {
+  if (isPack(config.preset)) return codePrompt(packProblem(config.preset, 0));
   return presetPrompt(config.preset, ON_LIBERTY, config.prompt);
 }
 
