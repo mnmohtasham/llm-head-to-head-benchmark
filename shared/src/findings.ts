@@ -56,13 +56,13 @@ export type Finding = { safe: true } | { safe: false; kind: string; line: number
 export function parseVerdict(reply: string): Finding | null {
   const lines = reply.split(/\r?\n/);
   for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const match = /^[\s>*_#`-]*verdict[\s*_`]*[:：](.*)$/i.exec(lines[i] ?? '');
+    const match = /^[\s>*_#`-]*verdict[\s*_`]*[:：]([^\n]*)$/i.exec(lines[i] ?? '');
     if (!match) continue;
     const said = (match[1] ?? '').replace(/[*_`]/g, '').trim();
     const cwe = /CWE[\s-]?(\d+)/i.exec(said);
     if (cwe) {
       const id = `CWE-${cwe[1]}`;
-      const line = /\bline\s*#?\s*(\d+)/i.exec(said);
+      const line = /\bline\s*(?:#\s*)?(\d+)/i.exec(said);
       return { safe: false, kind: SAME[id] ?? id, line: line ? Number(line[1]) : null };
     }
     if (/^(?:safe|none|clean|no vulnerabilit)/i.test(said)) return { safe: true };

@@ -1,17 +1,15 @@
+import { trimEndOf } from './text';
+
 /** The one call a tool-calling problem wants, or null when no call is right. */
 export type WantedCall = { name: string; arguments: Readonly<Record<string, unknown>> } | null;
 
 /** The text after the last "CALL:" of a reply, or null when it has none. */
 export function finalCall(reply: string): string | null {
-  const marks = [...reply.matchAll(/(?:^|\n)[\s>*_#`-]*call[\s*_`]*:[\s*_`]*/gi)];
+  const marks = [...reply.matchAll(/(?:^|\n)(?:[^\S\n]|[>*_#`-])*call[\s*_`]*:[\s*_`]*/gi)];
   const last = marks.at(-1);
   if (!last) return null;
-  const said = reply
-    .slice(last.index + last[0].length)
-    .replace(/^json\s*/i, '')
-    .replace(/[\s*_`]+$/, '')
-    .trim();
-  return said || null;
+  const said = reply.slice(last.index + last[0].length).replace(/^json\s*/i, '');
+  return trimEndOf(said, '*_`', true).trim() || null;
 }
 
 /** Equal but for the case of strings, spaces around them and the order of keys. */

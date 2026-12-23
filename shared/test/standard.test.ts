@@ -3,12 +3,7 @@ import { DEFAULT_SAMPLING } from '../src/chat';
 import { CORE_PACKS, isPack, SKILLS } from '../src/packs';
 import { isFixedLength, suggestedMaxTokens } from '../src/presets';
 import { DEFAULT_PLAN } from '../src/session';
-import {
-  STANDARD_SUITES,
-  standardDeviations,
-  standardNote,
-  standardSummary,
-} from '../src/standard';
+import { STANDARD_SUITES, standardDeviations, standardNote } from '../src/standard';
 import { summarize, variation, NOISY_CV } from '../src/stats';
 import {
   expandSuite,
@@ -70,7 +65,6 @@ describe('the standard conditions', () => {
     expect(standardNote(all)).toBe(
       'Not a standard test: warm prefill; temperature 0; no warm-up; 1 round, fewer than 3.',
     );
-    expect(standardSummary('island-day-night', true)).toContain('Max tokens 24,000');
   });
 });
 

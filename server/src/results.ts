@@ -20,7 +20,7 @@ export function fileJson(value: unknown): string {
 }
 
 /** Adds the checksum over the canonical JSON of everything else. */
-export function signResult(unsigned: UnsignedResult): ResultFile {
+function signResult(unsigned: UnsignedResult): ResultFile {
   const sha256 = createHash('sha256').update(canonicalJson(unsigned)).digest('hex');
   return { ...unsigned, sha256 };
 }

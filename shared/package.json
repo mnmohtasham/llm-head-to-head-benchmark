@@ -4,6 +4,7 @@
   "private": true,
   "description": "Types, validation and pure logic shared by the controller, the client and the test servers.",
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": "./src/index.ts"
   },

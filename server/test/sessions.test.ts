@@ -588,6 +588,28 @@ describe('saved races', () => {
     expect(again.ttftMs).toBeCloseTo(run?.client?.ttftMs ?? 0, 1);
   });
 
+  it('shows the newest version of a race it already opened, and none once it is deleted', async () => {
+    const { id } = await startSession([linuxId, macId]);
+    await finished(id);
+    await ctx.app.close();
+    ctx = await testApp({ dataDir: ctx.dataDir });
+    const url = `/api/sessions/${id}`;
+    expect((await getSession(id)).votes).toEqual([]);
+    const payload = { round: 0, left: linuxId, right: macId, choice: 'left' };
+    // Opened again while the vote is being saved, and after it.
+    const [voted] = await Promise.all([
+      ctx.app.inject({ method: 'POST', url: `${url}/vote`, payload }),
+      ctx.app.inject({ method: 'GET', url }),
+    ]);
+    expect(voted.statusCode).toBe(200);
+    expect((await getSession(id)).votes).toHaveLength(1);
+    await Promise.all([
+      ctx.app.inject({ method: 'DELETE', url }),
+      ctx.app.inject({ method: 'GET', url }),
+    ]);
+    expect((await ctx.app.inject({ method: 'GET', url })).statusCode).toBe(404);
+  });
+
   it('marks a race that was running when Model Duel stopped as interrupted', async () => {
     const { id } = await startSession([linuxId]);
     await finished(id);
@@ -887,6 +909,7 @@ describe('report and votes', () => {
         winsA: 0,
         winsB: 1,
         ties: 1,
+        pages: false,
       },
     ]);
   });
@@ -940,6 +963,71 @@ describe('the page a model wrote', () => {
     const view = await ctx.app.inject({ method: 'GET', url: `/api/sessions/${session.id}` });
     expect(view.headers['content-security-policy']).toContain("frame-ancestors 'none'");
     expect(view.headers['x-frame-options']).toBe('DENY');
+  });
+
+  it('keeps what a browser saw of an island page, scored here, and refuses anything else', async () => {
+    await control(linux, QUICK);
+    await control(mac, QUICK);
+    const session = await finished(
+      (
+        await startSession([macId, linuxId], {
+          preset: 'island-day-night',
+          maxTokens: 8192,
+          thinking: false,
+        })
+      ).id,
+    );
+    const measure = {
+      errors: 0,
+      warnings: 0,
+      messages: [],
+      colours: 90,
+      moved: 0.1,
+      control: 'buttons',
+      day: 0.6,
+      night: 0.1,
+      changed: 0.8,
+      fps: 60,
+    };
+    const run = runOf(session, macId);
+    const check = (id: string, runId: string, payload: object) =>
+      ctx.app.inject({
+        method: 'POST',
+        url: `/api/sessions/${id}/page-check/${runId}`,
+        payload,
+      });
+    const saved = await check(session.id, run.id, measure);
+    expect(saved.statusCode).toBe(200);
+    expect(runOf(saved.json<SessionView>(), macId).pageCheck).toMatchObject({
+      version: 1,
+      score: 100,
+      measure: { control: 'buttons' },
+    });
+    // A second check replaces the first, and a score sent along is ignored.
+    await check(session.id, run.id, { ...measure, moved: 0, score: 100 });
+    const view = (
+      await ctx.app.inject({ method: 'GET', url: `/api/sessions/${session.id}` })
+    ).json<SessionView>();
+    expect(runOf(view, macId).pageCheck?.score).toBe(75);
+    expect(runOf(view, linuxId).pageCheck).toBeUndefined();
+    const file = (
+      await ctx.app.inject({ method: 'GET', url: `/api/sessions/${session.id}/result.json` })
+    ).json<{ rounds: Array<{ runs: Array<{ metrics: Record<string, unknown> }> }> }>();
+    expect(file.rounds[0]?.runs.map((r) => r.metrics.pageScore)).toContain(75);
+    // The checked page is the same page with the measuring script in it.
+    const url = `/api/sessions/${session.id}/preview/${run.id}`;
+    const plain = await ctx.app.inject({ method: 'GET', url });
+    const checking = await ctx.app.inject({ method: 'GET', url: `${url}?check` });
+    expect(plain.body).not.toContain('preserveDrawingBuffer');
+    expect(checking.body).toContain('preserveDrawingBuffer');
+    expect(checking.headers['content-security-policy']).toBe(
+      plain.headers['content-security-policy'],
+    );
+
+    expect((await check(session.id, run.id, { ...measure, day: 3 })).statusCode).toBe(400);
+    expect((await check(session.id, 'nope', measure)).statusCode).toBe(404);
+    const other = await finished((await startSession([linuxId])).id);
+    expect((await check(other.id, runOf(other, linuxId).id, measure)).statusCode).toBe(409);
   });
 
   it('is not there for a run with no page, an unknown run or an unknown race', async () => {

@@ -3,9 +3,9 @@ import type { Dispatcher } from 'undici';
 const MB = 1024 * 1024;
 
 /** The most a JSON answer may hold: model lists and statuses are far smaller. */
-export const MAX_JSON_BYTES = 16 * MB;
+const MAX_JSON_BYTES = 16 * MB;
 /** An error body is read only for its message. */
-export const MAX_ERROR_BYTES = 64 * 1024;
+const MAX_ERROR_BYTES = 64 * 1024;
 /** The most one streamed run may send, far beyond any real answer. */
 export const MAX_STREAM_BYTES = 64 * MB;
 

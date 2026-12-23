@@ -230,14 +230,14 @@ export function sessionStats(
 }
 
 /** Share of chunks that arrived together with the previous one, above which a run is flagged. */
-export const COALESCED_LIMIT = 0.3;
+const COALESCED_LIMIT = 0.3;
 /** Event-loop delay above which a round's timings are flagged. */
-export const LAG_LIMIT_MS = 50;
+const LAG_LIMIT_MS = 50;
 /** Cached prompt tokens above which a run counts as a cache hit; chat templates stay below it. */
-export const CACHE_HIT_TOKENS = 64;
+const CACHE_HIT_TOKENS = 64;
 
 /** Cached prompt tokens of a run, from usage or from the timings. */
-export function cachedTokensOf(run: RunView): number {
+function cachedTokensOf(run: RunView): number {
   return run.client?.cachedTokens ?? run.server?.timings?.cacheN ?? 0;
 }
 
@@ -312,7 +312,7 @@ export function roundFlags(
 /** Median GPU use, in percent, above which a machine counts as busy before its request. */
 export const BUSY_GPU_PCT = 25;
 /** Readings needed before the median says anything. */
-export const BUSY_MIN_SAMPLES = 3;
+const BUSY_MIN_SAMPLES = 3;
 /** The pause between rounds must be at least this long for its readings to be checked. */
 export const BUSY_MIN_SETTLE_MS = 1500;
 

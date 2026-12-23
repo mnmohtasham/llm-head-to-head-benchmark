@@ -1,3 +1,4 @@
+import type { RunPageCheck } from './pageCheck';
 import type { CloudProvider } from './cloud';
 import type { OllamaStats } from './engines';
 import type { LmStats } from './lmstudio';
@@ -158,7 +159,7 @@ export function isTokenEvent(
 }
 
 /** Counts user-perceived characters, so an emoji counts once however it is encoded. */
-export function countChars(value: string): number {
+function countChars(value: string): number {
   let count = 0;
   for (const _ of value) count += 1;
   return count;
@@ -377,15 +378,6 @@ export interface ServerMetrics {
   } | null;
 }
 
-/** The thinking block is open while the model thinks and folds away at the first answer token. */
-export type ThinkingState = 'waiting' | 'thinking' | 'answering';
-
-export function nextThinkingState(state: ThinkingState, event: ChatEvent): ThinkingState {
-  if (event.type === 'content') return 'answering';
-  if (event.type === 'reasoning' && state === 'waiting') return 'thinking';
-  return state;
-}
-
 export const REASONING_EFFORTS = [
   'none',
   'minimal',
@@ -577,6 +569,8 @@ export interface RunView {
   grade?: RunGrade | null;
   /** The island prompts: the code check's score of the answer, worked out when the round ended. */
   codeCheck?: RunCodeCheck | null;
+  /** The island prompts: what a browser saw when it ran the page, once someone asked for it. */
+  pageCheck?: RunPageCheck | null;
 }
 
 /** The code check of an answer, as kept with the run. */

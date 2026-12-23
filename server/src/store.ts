@@ -12,7 +12,7 @@ import {
   type ProbeReport,
 } from '@duel/shared';
 
-export const MACHINES_SCHEMA_VERSION = 1;
+const MACHINES_SCHEMA_VERSION = 1;
 
 /** A machine as stored on disk. The only place the API key lives. */
 export interface StoredMachine {
@@ -60,7 +60,8 @@ export interface MachinePatch {
   cloud?: CloudConfig | undefined;
 }
 
-const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** The shape of every id. Ids name files, so nothing else ever reaches a path. */
+export const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function errorCode(error: unknown): string | undefined {
   return (error as { code?: string } | null)?.code;

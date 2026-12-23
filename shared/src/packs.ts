@@ -61,7 +61,7 @@ export const SKILLS = [
 export const CORE_PACKS = CORE.map((skill) => skill.pack);
 export type SkillPack = (typeof SKILLS)[number]['pack'];
 
-export const HUMANEVAL_SIZE = 164;
+const HUMANEVAL_SIZE = 164;
 
 /** Every fourth problem, from HumanEval/0: 41 problems, the same every time. */
 export const HUMANEVAL_QUICK: readonly number[] = Array.from(
@@ -198,7 +198,7 @@ export function gradingProgram(
   answer: string,
   problem: Pick<CodeProblem, 'prompt' | 'entryPoint' | 'test'>,
 ): { setup: string; check: string } | null {
-  const defines = new RegExp(`^\\s*(?:async\\s+)?def\\s+${problem.entryPoint}\\s*\\(`, 'm');
+  const defines = new RegExp(`^[ \\t]*(?:async\\s+)?def\\s+${problem.entryPoint}\\s*\\(`, 'm');
   const blocks = codeBlocks(answer).filter(
     (block) => PYTHON_FENCE.test(block.lang) && block.code.trim(),
   );

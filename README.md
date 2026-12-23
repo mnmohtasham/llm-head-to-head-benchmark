@@ -328,15 +328,30 @@ errors, warnings and frames per second under it, and **Day** and **Night** press
 button at once, so you compare the same moment on every page. **Open alone** (errors show in a box at the bottom of that tab) shows one page in a
 tab, and **Save .html** downloads it as the model wrote it.
 
+**Page check**, for the island prompts, tells whether a page works, with a score. Press **Check the
+pages** after a race: every finished page of the race runs by itself in this browser, at one size,
+for about half a minute, and a script in it measures the picture. Each check is a quarter of the
+score:
+
+- **Runs without errors**: no error and no warning; a page that shows nothing fails this too.
+- **Draws a picture**: the canvas is not empty or one plain colour.
+- **Moves by itself**: the picture changes with nobody touching it.
+- **Changes from day to night**: the page's Day and Night buttons, or its time slider, make the
+  picture darker at night. The day and night prompt asks for the two buttons, so there a slider alone
+  counts for half.
+
+It does not say whether a page is beautiful or has everything the brief asks for. Keep the tab in
+view while it runs, since browsers pause hidden pages; it does not start while a race or suite
+runs. A page whose library could not be loaded because the CDN is out of reach gets no score, and
+frames per second is shown but not scored, since it depends on this computer. The score is kept
+with the run: **Page check score** in Results, History and the result file.
+
 A page runs in a sandbox of its own. It cannot read Model Duel, holds no cookie, and can reach
 neither this server nor any other; it may only load scripts from the public module CDNs (jsDelivr,
 unpkg, esm.sh, cdnjs, jspm, Skypack), which a Three.js page needs, so the island pages need the
 internet. Anything else a page tries to load is blocked and listed as an error. The pages share
 one graphics card while they run together, so frames per second compares pages on your screen and
 is not a measurement of the machine that wrote them.
-
-The score is worked out from the stored answer whenever you open a race; it is not in the result
-file, the exports or a run sent to a results service.
 
 ### Graded tests
 
@@ -558,7 +573,8 @@ Bench takes runs with a standard prompt only (see
 - **Blind vote** shows each round's two answers side by side in a random order, with nothing on
   the page that names a machine, and asks which is better. After every round has a vote,
   **Reveal** says which was which and adds your votes to a tally per model pair across all your
-  races. It needs a race between two machines.
+  races. It needs a race between two machines. When the answers are island pages, the pages
+  themselves run side by side, and votes on them are counted apart from votes on text.
 
 ### Result files
 

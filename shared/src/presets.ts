@@ -280,40 +280,39 @@ export const PRESETS: readonly PresetInfo[] = [
  * keep the room their context leaves. The speed prompts write exactly this many, so it stays short.
  * A custom prompt can be anything, so it keeps the general default.
  */
-export const SUGGESTED_MAX_TOKENS: Readonly<Record<PresetId, readonly [off: number, on: number]>> =
-  {
-    short: [256, 2048],
-    puzzle: [1024, 4096],
-    code: [2048, 4096],
-    'long-8k': [512, 512],
-    'long-32k': [2048, 2048],
-    'island-medium': [16000, 24000],
-    'island-large': [16000, 24000],
-    'island-day-night': [16000, 24000],
-    'fixed-length': [512, 512],
-    'speed-4k': [256, 256],
-    'speed-16k': [256, 256],
-    reasoning: [2048, 8192],
-    instructions: [2048, 8192],
-    'code-hard': [3072, 12288],
-    security: [2048, 8192],
-    recall: [1024, 4096],
-    maths: [2048, 8192],
-    physics: [2048, 8192],
-    intuition: [2048, 8192],
-    science: [2048, 8192],
-    patterns: [2048, 8192],
-    tricks: [2048, 8192],
-    spatial: [2048, 8192],
-    planning: [2048, 8192],
-    honesty: [2048, 8192],
-    tools: [2048, 8192],
-    bugfix: [2048, 8192],
-    languages: [2048, 8192],
-    'humaneval-quick': [2048, 8192],
-    humaneval: [2048, 8192],
-    custom: [2048, 2048],
-  };
+const SUGGESTED_MAX_TOKENS: Readonly<Record<PresetId, readonly [off: number, on: number]>> = {
+  short: [256, 2048],
+  puzzle: [1024, 4096],
+  code: [2048, 4096],
+  'long-8k': [512, 512],
+  'long-32k': [2048, 2048],
+  'island-medium': [16000, 24000],
+  'island-large': [16000, 24000],
+  'island-day-night': [16000, 24000],
+  'fixed-length': [512, 512],
+  'speed-4k': [256, 256],
+  'speed-16k': [256, 256],
+  reasoning: [2048, 8192],
+  instructions: [2048, 8192],
+  'code-hard': [3072, 12288],
+  security: [2048, 8192],
+  recall: [1024, 4096],
+  maths: [2048, 8192],
+  physics: [2048, 8192],
+  intuition: [2048, 8192],
+  science: [2048, 8192],
+  patterns: [2048, 8192],
+  tricks: [2048, 8192],
+  spatial: [2048, 8192],
+  planning: [2048, 8192],
+  honesty: [2048, 8192],
+  tools: [2048, 8192],
+  bugfix: [2048, 8192],
+  languages: [2048, 8192],
+  'humaneval-quick': [2048, 8192],
+  humaneval: [2048, 8192],
+  custom: [2048, 2048],
+};
 
 export function suggestedMaxTokens(preset: PresetId, thinking: boolean): number {
   return SUGGESTED_MAX_TOKENS[preset][thinking ? 1 : 0];
@@ -325,7 +324,7 @@ export const SHORT_PROMPT =
 export const PUZZLE_PROMPT =
   'A farmer must take a wolf, a goat and a cabbage across a river. The boat holds the farmer and at most one of them. Left alone together, the wolf eats the goat and the goat eats the cabbage. List the crossings that get all three across safely, and explain why no plan with fewer crossings exists.';
 
-export const CODE_PROMPT =
+const CODE_PROMPT =
   'Write a Python function merge_intervals(intervals) that merges overlapping closed intervals, given as a list of [start, end] pairs, and returns them sorted by start. Include a docstring and five pytest test cases, one of them for an empty list.';
 
 /**
@@ -339,7 +338,7 @@ export const FIXED_LENGTH_PROMPT =
 export const LONG_INSTRUCTION = 'Summarize the argument of the text above in five bullet points.';
 
 /** Words of On Liberty per long preset, measured on Qwen3.8's tokenizer at about 1.2 tokens a word. */
-export const LONG_PRESET_WORDS = {
+const LONG_PRESET_WORDS = {
   'long-8k': 6300,
   'long-32k': 25300,
   'speed-4k': 3300,

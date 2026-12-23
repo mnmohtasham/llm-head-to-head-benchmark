@@ -1,17 +1,8 @@
-import type { ApiErrorBody } from '@duel/shared';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { ollamaLoad, ollamaUnload, readOllamaModels } from '../engines';
 import type { MachineStore, StoredMachine } from '../store';
-
-interface IdParams {
-  Params: { id: string };
-}
-
-const fail = (reply: FastifyReply, status: number, error: string, message: string) => {
-  const body: ApiErrorBody = { error, message };
-  return reply.code(status).send(body);
-};
+import { fail, type IdParams } from './reply';
 
 const modelSchema = z.object({ model: z.string().min(1).max(300) }).strict();
 

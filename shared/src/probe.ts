@@ -163,7 +163,7 @@ export function formatMs(ms: number): string {
 }
 
 /** `unsloth/Qwen3-8B-GGUF` becomes `Qwen3-8B-GGUF`. */
-export function shortModelName(id: string): string {
+function shortModelName(id: string): string {
   const slash = id.lastIndexOf('/');
   return slash >= 0 ? id.slice(slash + 1) : id;
 }

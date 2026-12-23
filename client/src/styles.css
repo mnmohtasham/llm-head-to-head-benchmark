@@ -2613,6 +2613,28 @@ textarea {
   background: var(--inset);
 }
 
+.page-runner {
+  width: min(1000px, calc(100vw - 24px));
+  max-width: none;
+  padding: 14px;
+}
+
+/* The page keeps its full size, so every check sees the same; a small screen scrolls. */
+.page-runner-stage {
+  margin-top: 10px;
+  overflow: auto;
+}
+
+.page-runner-stage iframe {
+  display: block;
+  border: 1px solid var(--line-strong);
+  background: var(--inset);
+}
+
+.blind-show {
+  align-self: flex-start;
+}
+
 .preview-status {
   margin: 0;
   color: var(--muted);

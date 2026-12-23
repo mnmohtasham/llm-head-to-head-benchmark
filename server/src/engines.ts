@@ -69,7 +69,7 @@ function probeRecord(
 // ---- Ollama ------------------------------------------------------------------------------------
 
 /** A failed Ollama request in words. */
-export function ollamaFailure(route: RouteResult, baseUrl: string): string {
+function ollamaFailure(route: RouteResult, baseUrl: string): string {
   const address = describeAddress(baseUrl);
   if (route.error) {
     return `Ollama at ${address} did not answer (${route.error.message}). Check that it is running with OLLAMA_HOST=0.0.0.0.`;
@@ -244,7 +244,7 @@ export async function ollamaUnload(
 // ---- OpenAI-compatible servers ------------------------------------------------------------------
 
 /** A failed request to an OpenAI-compatible server in words. */
-export function compatFailure(route: RouteResult, baseUrl: string): string {
+function compatFailure(route: RouteResult, baseUrl: string): string {
   const address = describeAddress(baseUrl);
   if (route.error) {
     return `The server at ${address} did not answer (${route.error.message}). Check that it is running and listens on the network.`;

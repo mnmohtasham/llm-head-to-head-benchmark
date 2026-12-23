@@ -21,7 +21,7 @@ const oneOf = <T extends string>(values: readonly T[], value: string | null | un
  * The load settings a status shows, for a model Model Duel did not load itself. What the status
  * does not report keeps Unsloth's default; a value out of range drops just that setting.
  */
-export function settingsFromStatus(status: ModelStatus): LoadSettings {
+function settingsFromStatus(status: ModelStatus): LoadSettings {
   const manual = status.gpuMemoryMode === 'manual';
   const read: Record<string, unknown> = {
     contextLength: status.requestedContextLength ?? 0,

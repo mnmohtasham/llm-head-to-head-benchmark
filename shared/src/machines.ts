@@ -38,7 +38,7 @@ const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Pick one of the colours.');
 const apiKey = z.string().trim().max(500, 'That key is too long.');
 
 /** A model as a provider's list gave it, chosen by the user; the server checks its shape. */
-export const cloudModelSchema = z.object({
+const cloudModelSchema = z.object({
   id: z.string().min(1).max(200),
   label: z.string().max(200),
   contextWindow: z.number().nullable(),
@@ -63,7 +63,7 @@ export const cloudModelSchema = z.object({
 });
 
 /** A cloud participant: which provider, and the model picked from its list. */
-export const cloudSchema = z.object({
+const cloudSchema = z.object({
   provider: z.enum(CLOUD_PROVIDERS),
   model: cloudModelSchema.nullable(),
 });

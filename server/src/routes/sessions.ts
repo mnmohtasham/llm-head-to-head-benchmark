@@ -9,11 +9,9 @@ import {
   preflightRequestSchema,
   sessionRequestSchema,
   STATISTICS,
-  type ApiErrorBody,
-  type PreflightIssue,
   type SessionStreamMessage,
 } from '@duel/shared';
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { PREVIEW_HEADERS, STREAM_HEADERS } from '../headers';
 import { STREAM_BACKLOG_BYTES } from '../limits';
@@ -23,32 +21,33 @@ import type { RaceStarter } from '../races';
 import { presetViews } from '../presets';
 import type { SessionManager } from '../sessions';
 import type { MachineStore, StoredMachine } from '../store';
+import { fail, type IdParams } from './reply';
 
 const voteSchema = z.object({
   round: z.number().int().min(0),
   left: z.string().min(1),
   right: z.string().min(1),
   choice: z.enum(['left', 'right', 'tie']),
+  pages: z.boolean().optional(),
+});
+
+const share = z.number().min(0).max(1).nullable();
+const pageMeasureSchema = z.object({
+  errors: z.number().int().min(0),
+  warnings: z.number().int().min(0),
+  messages: z.array(z.string().max(240)).max(5),
+  colours: z.number().int().min(0).nullable(),
+  moved: share,
+  control: z.enum(['buttons', 'slider']).nullable(),
+  day: share,
+  night: share,
+  changed: share,
+  fps: z.number().int().min(0),
 });
 
 /** A file name like `model-duel-2026-09-25-1a2b3c4d.md`. */
 function fileName(session: { id: string; createdAt: string }, extension: string): string {
   return `model-duel-${session.createdAt.slice(0, 10)}-${session.id.slice(0, 8)}.${extension}`;
-}
-
-interface IdParams {
-  Params: { id: string };
-}
-
-function fail(
-  reply: FastifyReply,
-  status: number,
-  error: string,
-  message: string,
-  issues?: PreflightIssue[],
-) {
-  const body: ApiErrorBody = issues ? { error, message, issues } : { error, message };
-  return reply.code(status).send(body);
 }
 
 const HEARTBEAT_MS = 15_000;
@@ -124,6 +123,22 @@ export function registerSessionRoutes(
     return result;
   });
 
+  /** What a browser measured when it ran the page of one run; the score is worked out here. */
+  app.post<{ Params: { id: string; runId: string } }>(
+    '/api/sessions/:id/page-check/:runId',
+    async (request, reply) => {
+      const parsed = pageMeasureSchema.safeParse(request.body);
+      if (!parsed.success) return fail(reply, 400, 'validation', 'The page check is not valid.');
+      const { id, runId } = request.params;
+      const result = await sessions.setPageCheck(id, runId, parsed.data);
+      if (typeof result === 'string') {
+        const status = result.startsWith('There is no') ? 404 : 409;
+        return fail(reply, status, status === 404 ? 'not_found' : 'bad_check', result);
+      }
+      return result;
+    },
+  );
+
   /** Sums a finished race up by its medians or its averages; its result file follows. */
   app.post<IdParams>('/api/sessions/:id/statistic', async (request, reply) => {
     const parsed = z.object({ statistic: z.enum(STATISTICS) }).safeParse(request.body);
@@ -181,30 +196,28 @@ export function registerSessionRoutes(
   /**
    * The HTML page one run wrote, to run in a sandboxed frame beside the others: the page as the
    * model gave it, with a small script first that reports errors and frames to the Text tab. With
-   * `?download`, the page alone, as a file.
+   * `?check`, the script also checks the page; with `?download`, the page alone, as a file.
    */
-  app.get<{ Params: { id: string; runId: string }; Querystring: { download?: string } }>(
-    '/api/sessions/:id/preview/:runId',
-    async (request, reply) => {
-      const view = await sessions.get(request.params.id);
-      if (!view) return fail(reply, 404, 'not_found', NO_SESSION);
-      const run = [...(view.warmup ? [view.warmup] : []), ...view.rounds]
-        .flatMap((round) => round.runs)
-        .find((candidate) => candidate.id === request.params.runId);
-      const page = run ? extractHtml(run.answer) : null;
-      if (!run || !page) {
-        return fail(reply, 404, 'not_found', 'That run has no HTML page in its answer.');
-      }
-      reply.headers(PREVIEW_HEADERS);
-      if (request.query.download !== undefined) {
-        const name = `${run.machineName.replace(/[^\w.-]+/g, '-') || 'page'}-${run.id.slice(0, 8)}.html`;
-        return reply
-          .header('content-disposition', `attachment; filename="${name}"`)
-          .send(page.html);
-      }
-      return reply.send(previewDocument(page.html));
-    },
-  );
+  app.get<{
+    Params: { id: string; runId: string };
+    Querystring: { download?: string; check?: string };
+  }>('/api/sessions/:id/preview/:runId', async (request, reply) => {
+    const view = await sessions.get(request.params.id);
+    if (!view) return fail(reply, 404, 'not_found', NO_SESSION);
+    const run = [...(view.warmup ? [view.warmup] : []), ...view.rounds]
+      .flatMap((round) => round.runs)
+      .find((candidate) => candidate.id === request.params.runId);
+    const page = run ? extractHtml(run.answer) : null;
+    if (!run || !page) {
+      return fail(reply, 404, 'not_found', 'That run has no HTML page in its answer.');
+    }
+    reply.headers(PREVIEW_HEADERS);
+    if (request.query.download !== undefined) {
+      const name = `${run.machineName.replace(/[^\w.-]+/g, '-') || 'page'}-${run.id.slice(0, 8)}.html`;
+      return reply.header('content-disposition', `attachment; filename="${name}"`).send(page.html);
+    }
+    return reply.send(previewDocument(page.html, request.query.check !== undefined));
+  });
 
   app.get<IdParams>('/api/sessions/:id', async (request, reply) => {
     const view = await sessions.get(request.params.id);

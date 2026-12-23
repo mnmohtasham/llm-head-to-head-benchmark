@@ -16,7 +16,7 @@ import type { Statistic } from './stats';
 
 /** The numbers a history follows, by the key of Model Duel's own measurement. */
 export const HISTORY_METRICS: Readonly<Record<MetricKind, readonly string[]>> = {
-  text: ['decode', 'ttft', 'pass', 'codeScore'],
+  text: ['decode', 'ttft', 'pass', 'codeScore', 'pageScore'],
   throughput: ['aggregate', 'ttftMedian'],
 };
 

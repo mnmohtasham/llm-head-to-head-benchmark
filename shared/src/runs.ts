@@ -107,7 +107,7 @@ const PLATFORMS: Record<string, string> = {
   xpu: 'Intel XPU',
 };
 
-export function platformLabel(platform: string | null): string | null {
+function platformLabel(platform: string | null): string | null {
   return platform === null ? null : (PLATFORMS[platform.toLowerCase()] ?? platform);
 }
 

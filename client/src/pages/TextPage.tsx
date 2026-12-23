@@ -23,6 +23,8 @@ import {
   type TextMode,
 } from '@duel/shared';
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -33,7 +35,6 @@ import {
 } from 'react';
 import { api, messageOf, type PresetView } from '../api';
 import { BlindVote } from '../components/BlindVote';
-import { CodeCheck } from '../components/CodeCheck';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { LogPanel, type LogEntry, type NewLogEntry } from '../components/LogPanel';
 import {
@@ -68,6 +69,13 @@ import {
 import { usePreflight } from '../usePreflight';
 import { useRace } from '../useRace';
 import { useTelemetry } from '../useTelemetry';
+
+/** Every answer with code matches, and few others; the check itself decides. */
+const MAYBE_CODE = /`{3}|~{3}|<!doctype|<html/i;
+// It brings a whole JavaScript parser along, which only answers with code need.
+const CodeCheck = lazy(() =>
+  import('../components/CodeCheck').then((m) => ({ default: m.CodeCheck })),
+);
 
 const DEFAULT_PROMPT =
   'Explain in about 150 words why memory bandwidth limits how fast a local language model writes text.';
@@ -912,13 +920,15 @@ export function TextPage({ machines, loadError, log, addLog }: Props) {
           </div>
         ) : null}
 
-        {session && round && !running ? (
-          <CodeCheck
-            sessionId={session.id}
-            prompt={session.config.prompt}
-            runs={round.runs}
-            colorOf={colorOf}
-          />
+        {session && round && !running && round.runs.some((run) => MAYBE_CODE.test(run.answer)) ? (
+          <Suspense fallback={null}>
+            <CodeCheck
+              session={session}
+              runs={round.runs}
+              colorOf={colorOf}
+              onSession={race.setSession}
+            />
+          </Suspense>
         ) : null}
 
         <RaceReport

@@ -33,7 +33,8 @@ It protects against:
 - **Hostile or broken servers**: answers from machines, providers and the results service are read
   with size limits, never rendered as HTML in the app's own page, and kept out of spreadsheet
   formulas and Markdown markup and links in exports. A race keeps a bounded amount of raw events,
-  so a server that streams without end cannot make a race too large to save.
+  so a server that streams without end cannot make a race too large to save. Reading an answer takes
+  time in proportion to its length, whatever is in it.
 - **Code a model wrote**: an HTML page in an answer runs only when you press **Run the pages**,
   and then as a stranger. Its frame is sandboxed and the page is served with a
   Content-Security-Policy of its own that repeats the sandbox, so it has an origin of its own even

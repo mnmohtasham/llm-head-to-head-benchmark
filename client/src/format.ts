@@ -53,4 +53,4 @@ export function formatDuration(ms: number): string {
   return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
 
-export { formatMsValue, formatRate, formatSeconds, formatValue } from '@duel/shared';
+export { formatMsValue, formatRate, formatSeconds } from '@duel/shared';

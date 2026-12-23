@@ -20,7 +20,6 @@ import {
 } from '@duel/shared';
 import { memo, useCallback, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { fieldNumber } from '../fields';
-import { BlindVote } from './BlindVote';
 import { PackReport } from './PackReport';
 import { RaceCharts } from './RaceCharts';
 import { RoundTable } from './RoundTable';
@@ -531,7 +530,7 @@ export function RaceReport({
         <RoundTable
           session={session}
           shown={running ? -2 : (roundIndex ?? -2)}
-          onShow={(index) => race.setShownRound(index)}
+          onShow={race.setShownRound}
         />
       ) : null}
       {!running
@@ -568,8 +567,6 @@ export function RaceReport({
     </>
   );
 }
-
-export { BlindVote };
 
 /**
  * Whether a finished text race was a standard test: what it was asked, and how each machine's

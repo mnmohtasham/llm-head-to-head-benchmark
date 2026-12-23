@@ -5,18 +5,13 @@ import {
   SHARE_SERVICE_ACCOUNT,
   SHARE_SERVICE_NAME,
   shareSigningText,
-  type ApiErrorBody,
   type ShareRecord,
 } from '@duel/shared';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { SessionManager } from '../sessions';
 import { sendEnvelope, sha256Hex, type ShareStore } from '../share';
-
-const fail = (reply: FastifyReply, status: number, error: string, message: string) => {
-  const body: ApiErrorBody = { error, message };
-  return reply.code(status).send(body);
-};
+import { fail } from './reply';
 
 const recordRequest = z
   .object({

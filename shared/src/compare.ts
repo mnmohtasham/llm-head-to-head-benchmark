@@ -157,6 +157,14 @@ export const METRICS: readonly MetricSpec[] = [
     pick: (r) => r.codeCheck?.score,
   },
   {
+    key: 'pageScore',
+    label: 'Page check score',
+    unit: '%',
+    better: 'higher',
+    optional: true,
+    pick: (r) => r.pageCheck?.score,
+  },
+  {
     key: 'finish',
     label: 'Finish reason',
     unit: 'text',
@@ -166,7 +174,7 @@ export const METRICS: readonly MetricSpec[] = [
 ];
 
 /** The metrics of a throughput race: one batch of requests per machine per round. */
-export const THROUGHPUT_METRICS: readonly MetricSpec[] = [
+const THROUGHPUT_METRICS: readonly MetricSpec[] = [
   {
     key: 'aggregate',
     label: 'Aggregate output speed',

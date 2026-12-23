@@ -16,18 +16,18 @@ import { runsOf, sessionStats, statisticOf } from './stats';
  * and a custom prompt only when the sender opts in. The service must still treat every field as
  * untrusted input; see docs/share-api.md.
  */
-export const SHARE_FORMAT = 'model-duel-run';
-export const SHARE_FORMAT_VERSION = 1;
+const SHARE_FORMAT = 'model-duel-run';
+const SHARE_FORMAT_VERSION = 1;
 /** Model Duel refuses to send a larger record, and a service should refuse one too. */
 export const SHARE_MAX_BYTES = 256 * 1024;
-export const DISPLAY_NAME_MAX = 60;
+const DISPLAY_NAME_MAX = 60;
 
 const text = (max: number) => z.string().max(max);
 const maybe = (max: number) => text(max).nullable();
 const num = z.number().finite().nullable();
 const count = z.number().int().min(0).nullable();
 
-export const shareMetricSchema = z
+const shareMetricSchema = z
   .object({
     key: z.string().regex(/^[A-Za-z0-9]{1,40}$/),
     label: text(80),
@@ -156,12 +156,9 @@ export const shareEnvelopeSchema = z
 export type ShareEnvelope = z.infer<typeof shareEnvelopeSchema>;
 
 /** The options the sender picks for one record. */
-export const shareOptionsSchema = z
-  .object({
-    displayName: z.string().max(200).default(''),
-  })
-  .strict();
-export type ShareOptions = z.infer<typeof shareOptionsSchema>;
+export interface ShareOptions {
+  displayName: string;
+}
 
 /** "Linux 6.17", "macOS 15.6" or "Windows 11": enough to compare, without the build details. */
 export function osFamily(platform: string | null): string | null {
@@ -276,7 +273,7 @@ export function notStandardReason(view: SessionView | StoredSession): string | n
 }
 
 /** The part of a submission id and a signature that identifies the sender: the public key. */
-export function submissionIdFor(
+function submissionIdFor(
   digest: (text: string) => string,
   publicKey: string,
   raceId: string,

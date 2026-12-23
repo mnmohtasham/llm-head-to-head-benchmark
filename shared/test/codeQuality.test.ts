@@ -10,7 +10,7 @@ import {
   previewDocument,
   scanJs,
   syntaxFaults,
-} from '../src/codeQuality';
+} from '../src/index';
 import { ISLAND_DAY_NIGHT_PROMPT, ISLAND_MEDIUM_PROMPT } from '../src/islandPrompts';
 import { presetPrompt } from '../src/presets';
 

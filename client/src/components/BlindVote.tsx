@@ -1,20 +1,83 @@
 import {
   blindRounds,
+  extractHtml,
   modelLabel,
+  PREVIEW_COMMAND,
   shuffleSides,
   sidesOf,
+  type BlindRound,
   type PairTally,
   type SessionView,
   type Vote,
 } from '@duel/shared';
 import { useRef, useState } from 'react';
 import { api, messageOf } from '../api';
+import { previewUrl } from './preview';
 
 const CHOICES: ReadonlyArray<[Vote['choice'], string]> = [
   ['left', 'Left is better'],
   ['tie', 'Tie'],
   ['right', 'Right is better'],
 ];
+
+/** A round is judged by its running pages when either answer is one. */
+const hasPages = (round: BlindRound) => !!extractHtml(round.left) || !!extractHtml(round.right);
+
+/** The two pages of a round running side by side, with nothing that says who wrote them. */
+function BlindPages({
+  session,
+  round,
+  where,
+}: {
+  session: SessionView;
+  round: BlindRound;
+  where: { left: string; right: string } | null;
+}) {
+  const runs = session.rounds.find((r) => r.index === round.round)?.runs ?? [];
+  const frames = useRef(new Map<string, HTMLIFrameElement>());
+  const press = (mode: 'day' | 'night') => {
+    for (const frame of frames.current.values()) {
+      // The frame has an origin of its own, so there is no origin to name.
+      frame.contentWindow?.postMessage({ source: PREVIEW_COMMAND, mode }, '*');
+    }
+  };
+  return (
+    <>
+      <div className="toggle-chips" role="group" aria-label="Time of day on both pages">
+        <button type="button" className="toggle-chip" onClick={() => press('day')}>
+          Day
+        </button>
+        <button type="button" className="toggle-chip" onClick={() => press('night')}>
+          Night
+        </button>
+      </div>
+      <div className="blind-answers">
+        {(['left', 'right'] as const).map((side) => {
+          const runId = runs.find((run) => run.machineId === where?.[side])?.id;
+          return runId && extractHtml(round[side]) ? (
+            <iframe
+              key={side}
+              ref={(frame) => {
+                if (frame) frames.current.set(side, frame);
+                else frames.current.delete(side);
+              }}
+              className="preview-frame"
+              data-testid={`blind-${side}`}
+              title={side === 'left' ? 'The left page' : 'The right page'}
+              src={previewUrl(session.id, runId)}
+              sandbox="allow-scripts allow-pointer-lock"
+              referrerPolicy="no-referrer"
+            />
+          ) : (
+            <p key={side} className="muted" data-testid={`blind-${side}`}>
+              This answer holds no whole page.
+            </p>
+          );
+        })}
+      </div>
+    </>
+  );
+}
 
 /**
  * Judge the answers without knowing whose they are: two per round, sides shuffled, and nothing on
@@ -35,16 +98,25 @@ export function BlindVote({
   const [error, setError] = useState<string | null>(null);
   /** One vote at a time: each answer is the race with every vote so far. */
   const [voting, setVoting] = useState(false);
+  /** The round whose pages run now: one at a time, and none until asked. */
+  const [running, setRunning] = useState<number | null>(null);
+  /** Rounds whose pages have been seen, which a vote on them needs. */
+  const [seen, setSeen] = useState<ReadonlySet<number>>(new Set());
   const latest = useRef<SessionView | null>(null);
   const complete = rounds.length > 0 && rounds.every((r) => choices[r.round]);
 
-  const vote = async (round: number, choice: Vote['choice']) => {
+  const vote = async (round: number, choice: Vote['choice'], pages: boolean) => {
     const where = sidesOf(session, sides, round);
     if (!where) return;
     setError(null);
     setVoting(true);
     try {
-      latest.current = await api.vote(session.id, { round, ...where, choice });
+      latest.current = await api.vote(session.id, {
+        round,
+        ...where,
+        choice,
+        ...(pages ? { pages } : {}),
+      });
       setChoices((current) => ({ ...current, [round]: choice }));
     } catch (failure) {
       setError(messageOf(failure));
@@ -71,6 +143,9 @@ export function BlindVote({
         <p className="muted">
           Each round shows the two answers side by side, in a random order. Which machine wrote
           which stays hidden until you have voted on every round.
+          {rounds.some(hasPages)
+            ? ' Pages run in a sandbox; look at both before you vote, by day and by night.'
+            : ''}
         </p>
         {rounds.length === 0 ? (
           <p className="field-error">No round has an answer from both machines to compare.</p>
@@ -78,14 +153,29 @@ export function BlindVote({
         {rounds.map((r) => (
           <article key={r.round} className="blind-round" data-testid="blind-round">
             <h3 className="hero-label">Round {r.round + 1}</h3>
-            <div className="blind-answers">
-              <div className="run-text" data-testid="blind-left">
-                {r.left}
+            {!hasPages(r) ? (
+              <div className="blind-answers">
+                <div className="run-text" data-testid="blind-left">
+                  {r.left}
+                </div>
+                <div className="run-text" data-testid="blind-right">
+                  {r.right}
+                </div>
               </div>
-              <div className="run-text" data-testid="blind-right">
-                {r.right}
-              </div>
-            </div>
+            ) : running === r.round ? (
+              <BlindPages session={session} round={r} where={sidesOf(session, sides, r.round)} />
+            ) : (
+              <button
+                type="button"
+                className="btn btn-outline blind-show"
+                onClick={() => {
+                  setRunning(r.round);
+                  setSeen((current) => new Set(current).add(r.round));
+                }}
+              >
+                Run the two pages
+              </button>
+            )}
             <div className="toggle-chips" role="radiogroup" aria-label={`Round ${r.round + 1}`}>
               {CHOICES.map(([choice, label]) => (
                 <button
@@ -94,8 +184,8 @@ export function BlindVote({
                   role="radio"
                   aria-checked={choices[r.round] === choice}
                   className={`toggle-chip${choices[r.round] === choice ? ' toggle-chip-on' : ''}`}
-                  onClick={() => void vote(r.round, choice)}
-                  disabled={voting}
+                  onClick={() => void vote(r.round, choice, hasPages(r))}
+                  disabled={voting || (hasPages(r) && !seen.has(r.round))}
                 >
                   {label}
                 </button>
@@ -151,16 +241,18 @@ export function BlindVote({
             <thead>
               <tr>
                 <th scope="col">Models</th>
+                <th scope="col">Judged by</th>
                 <th scope="col">Wins</th>
                 <th scope="col">Ties</th>
               </tr>
             </thead>
             <tbody>
               {tally.map((pair) => (
-                <tr key={`${pair.a}|${pair.b}`}>
+                <tr key={`${pair.a}|${pair.b}|${pair.pages}`}>
                   <th scope="row">
                     {pair.a} against {pair.b}
                   </th>
+                  <td>{pair.pages ? 'running pages' : 'text'}</td>
                   <td>
                     {pair.winsA} to {pair.winsB}
                   </td>

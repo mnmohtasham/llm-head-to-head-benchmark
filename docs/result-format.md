@@ -70,6 +70,7 @@ their requests left), `nonce` (the fresh line that opened a cold-prefill prompt)
 | `timeline` | Text runs: `[ms since the request, tokens so far, 1 while thinking]`. |
 | `grade` | Graded tests: `pack` (the prompt's id, such as `reasoning`, or `code`), `item` (the problem, such as `HumanEval/12`), `status` (`pass`, `fail`, `error`, `timeout`, `no-code`, `no-answer`, or `unavailable` when the grader could not run), `counted`, `passed`, `detail` (why it did not pass), `ms` (the sandbox's time, for code) and, for a wrong security review or honesty answer, `mistake` (`made-up` or `held-back` for honesty; `missed`, `false-alarm` or `misread`). Null or absent otherwise. |
 | `codeCheck` | An answer with code: the code check's `score` out of 100, its `delivery` and `craft` parts, and for the island prompts `brief` of `briefTotal` parts mentioned. Null or absent otherwise. |
+| `pageCheck` | The island prompts, once someone ran the page check: `version`, `score` out of 100, `checks` (`runs`, `draws`, `moves`, `modes`, each with a `level` of `pass`, `warn` or `fail` and a `detail`), the `measure` they come from, and `at`. Null or absent otherwise. |
 | `events` | Text runs: every streamed event, compact, as `[ms, read, "r" or "c", text]` for tokens and `[ms, read, event]` otherwise, with `headersAtMs` and `endAtMs`. Enough to recompute every client metric. |
 
 ## Metrics by kind
@@ -103,7 +104,7 @@ overlap (at least two rounds each); otherwise `tie`, or `none` with fewer than t
 `pass` (Tests passed, graded tests only) is a pass or fail a round, 100 or 0, so its statistic is
 always the mean, which is pass@1. Its verdict is `win` with `reason` `test` only when an exact
 McNemar test on the rounds both machines were graded on gives `p` below 0.05; `p` is in the
-verdict. `pass` and `codeScore` appear only in races that have them.
+verdict. `pass`, `codeScore` and `pageScore` appear only in races that have them.
 
 ## Privacy
 

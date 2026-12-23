@@ -943,7 +943,7 @@ Scope
 - **Busy GPU**: with telemetry on, a round is flagged when a machine's GPU read more than 25 percent
   busy (median) in the pause before its request.
 - **Frozen prompts**: a test holds a hash of every standard prompt's text.
-- Not in scope: graded answers (phases 27 and 28), a harness (phase 30), the standard verdict in runs
+- Not in scope: graded answers (phases 27 and 28), a harness (phase 31), the standard verdict in runs
   sent to LLM Bench (its schema lives in the other repo).
 
 Automated tests
@@ -1052,7 +1052,23 @@ Tests:
 - [x] Phase gate passes on stand-ins; how hard the tests are for real models waits for a run on
   real machines.
 
-## Phase 30: Agentic coding with a pinned harness (only if wanted)
+## Phase 30: A page check and a blind vote on running pages
+
+**You can** see whether an island page a model wrote works, as a score, and pick the better of two
+pages without knowing who wrote them.
+
+- **Page check**: runs without errors, draws, moves, changes from day to night. It runs in the
+  viewer's browser, since the Docker app has none, one page at a time at a fixed size; the server
+  scores the measurements and keeps them with the run.
+- **Blind vote**: shows the two pages running instead of their code, and counts votes on pages apart
+  from votes on text.
+
+Tests: unit tests of the scoring and of a report nobody trusts, the route, and a browser test of
+both on the stand-ins' pages.
+
+- [x] Phase gate passes; the check was also tried on the 11 island pages of Mani's own races.
+
+## Phase 31: Agentic coding with a pinned harness (only if wanted)
 
 **You can** compare models as coding agents: OpenCode, at one pinned version and configuration,
 works on a small fixture repository with a task and hidden tests, and the app grades the result.

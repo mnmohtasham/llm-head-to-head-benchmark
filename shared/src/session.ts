@@ -21,7 +21,7 @@ import { statisticOf, type Statistic } from './stats';
  * image and video encode workloads, since removed. Older files are migrated on read.
  */
 export const SESSION_SCHEMA_VERSION = 9;
-export const MAX_RACE_MACHINES = 8;
+const MAX_RACE_MACHINES = 8;
 export const MAX_ROUNDS = 100;
 
 /** How a session runs: rounds, warm-up, pause between rounds, and whether machines take turns. */
@@ -129,6 +129,8 @@ export interface Vote {
   left: string;
   right: string;
   choice: 'left' | 'right' | 'tie';
+  /** The voter saw the two pages run, not the text of the answers. */
+  pages?: boolean;
   at: string;
 }
 

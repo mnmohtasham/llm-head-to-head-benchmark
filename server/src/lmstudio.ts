@@ -24,7 +24,7 @@ function clientFor(machine: Pick<StoredMachine, 'baseUrl' | 'apiKey'>, connectTi
 }
 
 /** A failed LM Studio request in words. */
-export function lmFailure(route: RouteResult, baseUrl: string): string {
+function lmFailure(route: RouteResult, baseUrl: string): string {
   const address = describeAddress(baseUrl);
   if (route.error) {
     return `LM Studio at ${address} did not answer (${route.error.message}). Check that its server is running with Serve on Local Network on.`;
