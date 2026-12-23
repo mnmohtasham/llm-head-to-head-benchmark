@@ -110,7 +110,7 @@ describe('the series', () => {
 
   it('follows the headline numbers of every kind', () => {
     expect(HISTORY_METRICS).toEqual({
-      text: ['decode', 'ttft', 'pass', 'codeScore'],
+      text: ['decode', 'ttft', 'pass', 'codeScore', 'pageScore'],
       throughput: ['aggregate', 'ttftMedian'],
     });
     // A text history whose runs were never graded has no pass-rate chart.

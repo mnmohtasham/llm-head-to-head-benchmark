@@ -458,7 +458,7 @@ const STATE_TEXT: Record<DeviceRunState | SuiteRaceState, string> = {
 };
 
 /** The machine's state in the race, or the race's own when it never ran. */
-export function suiteRowState(row: SuiteRow): string {
+function suiteRowState(row: SuiteRow): string {
   return STATE_TEXT[row.result?.state ?? row.race.state];
 }
 

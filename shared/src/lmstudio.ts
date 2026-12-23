@@ -20,7 +20,6 @@ import { describeAddress, loopbackHint } from './url';
  * `POST /api/v1/chat` for races, whose stream ends with LM Studio's own timings. Contracts as
  * documented at lmstudio.ai/docs/developer/rest and read from LM Studio 0.4.25 on 2026-09-26.
  */
-export const LMSTUDIO_PORT = 1234;
 
 /** One loaded copy of a model, with the settings it was loaded with. */
 export interface LmInstance {
@@ -324,7 +323,7 @@ export function lmErrorMessage(body: unknown): string | null {
 }
 
 /** Is this the greeting LM Studio answers at `/lmstudio-greeting`? */
-export function isLmGreeting(route: RouteResult | undefined): boolean {
+function isLmGreeting(route: RouteResult | undefined): boolean {
   return route?.status === 200 && obj(route.body)?.lmstudio === true;
 }
 

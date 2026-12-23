@@ -49,7 +49,7 @@ describe('the blind tally', () => {
     };
     // Before, both votes counted for one side of "m Q4 against m Q4".
     expect(tallyVotes(labelVotes(session as never))).toEqual([
-      { a: 'm Q4 on Linux', b: 'm Q4 on Mac', winsA: 1, winsB: 1, ties: 1 },
+      { a: 'm Q4 on Linux', b: 'm Q4 on Mac', winsA: 1, winsB: 1, ties: 1, pages: false },
     ]);
   });
 });

@@ -9,9 +9,7 @@ import {
   type StoredSession,
 } from '@duel/shared';
 import type { FastifyBaseLogger } from 'fastify';
-import { writeFileAtomic } from './store';
-
-const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+import { ID_PATTERN, writeFileAtomic } from './store';
 
 function isStoredSession(value: unknown): value is StoredSession {
   const s = value as Partial<StoredSession> | null;
@@ -122,6 +120,11 @@ export class SessionStore {
 
   summaries(): SessionSummary[] {
     return [...this.index.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  /** The race's summary: a new object every time the race is saved. */
+  summary(id: string): SessionSummary | undefined {
+    return this.index.get(id);
   }
 
   has(id: string): boolean {

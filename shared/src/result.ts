@@ -15,8 +15,8 @@ import { runsOf, sessionStats, statisticOf } from './stats';
  * machine notes, and local file paths or network addresses in messages. Prompts, answers and
  * thinking stay as they are: they are the result.
  */
-export const RESULT_FORMAT = 'model-duel-result';
-export const RESULT_FORMAT_VERSION = 1;
+const RESULT_FORMAT = 'model-duel-result';
+const RESULT_FORMAT_VERSION = 1;
 
 const nullableNumber = z.number().nullable();
 const looseObject = z.record(z.string(), z.unknown());
@@ -71,6 +71,8 @@ const runSchema = z.object({
   grade: looseObject.nullable().optional(),
   /** The code check's score of an answer with code. */
   codeCheck: looseObject.nullable().optional(),
+  /** The island prompts: what a browser saw when it ran the page. */
+  pageCheck: looseObject.nullable().optional(),
 });
 
 const roundSchema = z.object({
@@ -392,6 +394,7 @@ export function buildResult(
       events: redactEvents(run.raw, hosts),
       grade: run.grade ? redactDeep(asObject(run.grade), hosts) : null,
       codeCheck: run.codeCheck ? asObject(run.codeCheck) : null,
+      pageCheck: run.pageCheck ? redactDeep(asObject(run.pageCheck), hosts) : null,
     })),
   });
 
@@ -512,6 +515,7 @@ export function buildResult(
         left: index(v.left),
         right: index(v.right),
         choice: v.choice,
+        ...(v.pages ? { pages: true } : {}),
         at: v.at,
       })),
     },

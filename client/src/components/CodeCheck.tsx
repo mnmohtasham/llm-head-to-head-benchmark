@@ -4,12 +4,14 @@ import {
   PREVIEW_COMMAND,
   PREVIEW_SOURCE,
   type CheckGroup,
-  type CheckLevel,
   type CodeReport,
   type PreviewStatus,
   type RunView,
+  type SessionView,
 } from '@duel/shared';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { PageCheck } from './PageCheck';
+import { LEVEL_LABEL, previewUrl } from './preview';
 
 type Mode = 'day' | 'night';
 
@@ -19,14 +21,10 @@ interface Lane {
   report: CodeReport;
 }
 
-const LEVEL_LABEL: Record<CheckLevel, string> = { pass: 'Pass', warn: 'Check', fail: 'Fail' };
 const GROUPS: ReadonlyArray<[CheckGroup, string, string]> = [
   ['delivery', 'Delivery', 'Did a whole file arrive that can run as it is.'],
   ['craft', 'Craft', 'How the code is written.'],
 ];
-
-const previewUrl = (sessionId: string, runId: string) =>
-  `/api/sessions/${encodeURIComponent(sessionId)}/preview/${encodeURIComponent(runId)}`;
 
 const percent = (share: number) => `${Math.round(share * 100)}%`;
 
@@ -55,17 +53,19 @@ function statusText(status: PreviewStatus | undefined): string {
  * beside lane, and, for HTML pages, the pages themselves running side by side in sandboxed frames.
  */
 export function CodeCheck({
-  sessionId,
-  prompt,
+  session,
   runs,
   colorOf,
+  onSession,
 }: {
-  sessionId: string;
-  /** The whole prompt of the race; a run keeps only the start of its own. */
-  prompt: string | null;
+  session: SessionView;
   runs: RunView[];
   colorOf: (machineId: string) => string;
+  onSession: (session: SessionView) => void;
 }) {
+  const sessionId = session.id;
+  // The whole prompt of the race; a run keeps only the start of its own.
+  const { prompt } = session.config;
   const lanes = useMemo<Lane[]>(
     () =>
       runs
@@ -154,7 +154,7 @@ export function CodeCheck({
       <p className="muted">
         A static read of the code in each answer: it never runs the code, so it cannot say whether
         the program works.{' '}
-        {pages.length > 0 ? 'Run the pages below to see that for yourself.' : null}
+        {pages.length > 0 ? 'The page check and the pages below show that.' : null}
       </p>
       <div className="table-scroll">
         <table className="metrics-table code-table">
@@ -290,6 +290,7 @@ export function CodeCheck({
         counts in full, a Check for half and a Fail for nothing.
       </p>
 
+      <PageCheck session={session} runs={runs} onSession={onSession} />
       {pages.length > 0 ? (
         <div className="code-preview" data-testid="code-preview">
           <div className="code-preview-bar">

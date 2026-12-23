@@ -19,6 +19,9 @@ import {
   explainNetworkError,
   isTokenEvent,
   newNonce,
+  extractHtml,
+  hasPageCheck,
+  judgePage,
   publicRun,
   publicSession,
   roundFlags,
@@ -39,6 +42,7 @@ import {
   serverName,
   otherServer,
   type LmStats,
+  type PageMeasure,
   type OllamaStats,
   type CloudProvider,
   observeQueue,
@@ -104,7 +108,7 @@ export const DEFAULT_RUN_TIMINGS: RunTimings = {
   queuePollMs: 250,
 };
 
-/** Finished sessions kept in memory, so the page does not wait for the disk right after a race. */
+/** Finished races kept in memory, just run or just opened, so the page does not wait for the disk. */
 const KEEP_RECENT = 5;
 
 /** The warm-up asks for almost nothing: it only wakes each machine up. */
@@ -318,8 +322,23 @@ export class SessionManager {
     if (live) return structuredClone(publicSession(live));
     const recent = this.recent.get(id);
     if (recent) return recent;
+    const before = this.deps.sessions.summary(id);
     const stored = await this.deps.sessions.load(id);
-    return stored ? publicSession(stored) : null;
+    if (!stored) return null;
+    const view = publicSession(stored);
+    // Kept only if the race was not saved again or deleted while its file was read.
+    if (before && this.deps.sessions.summary(id) === before) this.remember(view);
+    return view;
+  }
+
+  /** Keeps a finished race's view, without its raw events, and lets the oldest one go. */
+  private remember(view: SessionView): void {
+    this.recent.set(view.id, view);
+    while (this.recent.size > KEEP_RECENT) {
+      const oldest = this.recent.keys().next().value;
+      if (oldest === undefined) break;
+      this.recent.delete(oldest);
+    }
   }
 
   /**
@@ -504,6 +523,36 @@ export class SessionManager {
     return publicSession(stored);
   }
 
+  /** Keeps what a browser saw when it ran the page of one run; a second check replaces the first. */
+  async setPageCheck(
+    id: string,
+    runId: string,
+    measure: PageMeasure,
+  ): Promise<SessionView | string> {
+    return this.edit(id, async () => {
+      const entry = this.active.get(id);
+      if (entry) {
+        if (entry.session.finishedAt === null) return 'The race is still running.';
+        await entry.done;
+      }
+      const stored = await this.getStored(id);
+      if (!stored) return 'There is no race with that id.';
+      if (!hasPageCheck(stored.config.preset)) return 'Only the island pages have a page check.';
+      const run = stored.rounds.flatMap((round) => round.runs).find((r) => r.id === runId);
+      if (!run || run.state !== 'done' || !extractHtml(run.answer))
+        return 'There is no page with that id.';
+      run.pageCheck = {
+        ...judgePage(measure, stored.config.preset),
+        measure,
+        at: new Date().toISOString(),
+      };
+      await this.deps.sessions.save(stored);
+      await this.writeResult(stored);
+      if (this.recent.has(id)) this.recent.set(id, publicSession(stored));
+      return publicSession(stored);
+    });
+  }
+
   /** Sums a finished race up by its medians or its averages, from now on. */
   async setStatistic(id: string, statistic: Statistic): Promise<SessionView | string> {
     return this.edit(id, () => this.applyStatistic(id, statistic));
@@ -538,9 +587,10 @@ export class SessionManager {
       // Finished but still being saved: wait, or the save would write the file back.
       await entry.done;
     }
-    this.recent.delete(id);
     const stored = await this.getStored(id);
     const removed = await this.deps.sessions.remove(id);
+    // Last, so a view read while the file was going does not outlive it.
+    this.recent.delete(id);
     if (removed && stored) await this.deps.results.remove(stored);
     return removed ? 'deleted' : 'missing';
   }
@@ -1458,12 +1508,7 @@ export class SessionManager {
     }
     await this.writeResult(session);
     const finished = publicSession(session);
-    this.recent.set(session.id, finished);
-    while (this.recent.size > KEEP_RECENT) {
-      const oldest = this.recent.keys().next().value;
-      if (oldest === undefined) break;
-      this.recent.delete(oldest);
-    }
+    this.remember(finished);
     this.active.delete(session.id);
     this.broadcast(entry, { type: 'finished', session: finished });
     entry.listeners.clear();

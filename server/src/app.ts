@@ -67,7 +67,7 @@ export interface AppOptions {
 }
 
 /** Log paths that could carry a key, blanked even if a future change logs them by mistake. */
-export const REDACTED_LOG_PATHS = [
+const REDACTED_LOG_PATHS = [
   'req.headers.authorization',
   'headers.authorization',
   'apiKey',
@@ -100,10 +100,7 @@ function hostnameOf(hostHeader: string): string {
  * Whether a request's Host header names this app. A web page that rebinds its own domain to
  * 127.0.0.1 still sends its domain as the Host, so refusing unknown names blocks DNS rebinding.
  */
-export function isAllowedHost(
-  hostHeader: string | undefined,
-  extra: readonly string[] = [],
-): boolean {
+function isAllowedHost(hostHeader: string | undefined, extra: readonly string[] = []): boolean {
   if (!hostHeader) return true;
   const hostname = hostnameOf(hostHeader);
   if (net.isIP(hostname) !== 0) return true;
@@ -118,7 +115,7 @@ export function isAllowedHost(
  * that made a request in `Origin` and, for fetches, `Sec-Fetch-Site`; a request that changes
  * something is refused when either says another site.
  */
-export function isSameOriginOrNone(
+function isSameOriginOrNone(
   method: string,
   headers: { origin?: string | undefined; host?: string | undefined; 'sec-fetch-site'?: unknown },
 ): boolean {
@@ -147,6 +144,21 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     bodyLimit: 64 * 1024,
     requestTimeout: 10 * 60_000,
     trustProxy: options.trustProxy ?? false,
+  });
+
+  // Before anything is registered: a route keeps the handler there was when it was set up, and
+  // Fastify's own would answer with the error's text, file paths on this computer included.
+  app.setErrorHandler((error: { statusCode?: number; message?: string }, request, reply) => {
+    const status =
+      error.statusCode && error.statusCode >= 400 && error.statusCode < 500
+        ? error.statusCode
+        : 500;
+    if (status === 500) request.log.error({ err: error }, 'request failed');
+    const body: ApiErrorBody =
+      status === 500
+        ? { error: 'internal', message: 'Something went wrong in Model Duel. Check its log.' }
+        : { error: 'bad_request', message: error.message ?? 'Bad request.' };
+    return reply.code(status).send(body);
   });
 
   app.addHook('onSend', async (request, reply, payload) => {
@@ -352,19 +364,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         }
       : { error: 'not_found', message: 'Not found.' };
     return reply.code(404).send(body);
-  });
-
-  app.setErrorHandler((error: { statusCode?: number; message?: string }, request, reply) => {
-    const status =
-      error.statusCode && error.statusCode >= 400 && error.statusCode < 500
-        ? error.statusCode
-        : 500;
-    if (status === 500) request.log.error({ err: error }, 'request failed');
-    const body: ApiErrorBody =
-      status === 500
-        ? { error: 'internal', message: 'Something went wrong in Model Duel. Check its log.' }
-        : { error: 'bad_request', message: error.message ?? 'Bad request.' };
-    return reply.code(status).send(body);
   });
 
   return app;

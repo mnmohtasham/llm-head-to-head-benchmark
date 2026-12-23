@@ -603,7 +603,7 @@ cleared gets the defaults, and nothing is shared between browsers. Server-side s
 browser tests, which share one server, cannot leak settings into each other.
 
 Code check (phase 24). Under a finished text round whose answers hold code, the Text tab shows what a
-static read of each answer finds (`shared/src/codeQuality.ts`), one column per machine. The code is the
+static read of each answer finds (`shared/src/codeCheck.ts`), one column per machine. The code is the
 longest HTML document in the answer, fenced or not, or else every fenced block. Delivery asks whether a
 whole file arrived: one document, complete (closing tag, closed fence, not stopped at Max tokens),
 brackets, strings and comments that close, scripts that parse (each inline script of a page, and
@@ -800,6 +800,15 @@ prompt" option is gone.
     `held-back`. A pattern puzzle is kept only if every rule or pair of rules that fits its
     examples gives the same answer. Every `bugfix` problem is right code with one replaced piece,
     and a test proves the hidden tests fail it.
+
+20. The page check (phase 30, `shared/src/pageCheck.ts`). `?check` on the preview route serves the page
+    with `PAGE_CHECK_SOURCE` added to the shim: it keeps WebGL buffers readable, shrinks every canvas
+    to 96 by 60 cells and measures colours, change over 2 s, and brightness by day and by night,
+    pressing the page's own controls. `parsePageReport` trusts none of it; the client posts the
+    measurements to `POST /api/sessions/:id/page-check/:runId`, and `judgePage` scores them there
+    (`run.pageCheck`, metric `pageScore`). No verdict is kept when the CDN is out of reach, the
+    canvas cannot be read (WebGPU), or the page does not answer in 100 s. A change to a measurement or a
+    threshold needs a new `PAGE_CHECK_VERSION`. A `Vote` with `pages` was cast on running pages.
 
 ### 7.4 Benchmark suites
 

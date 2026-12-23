@@ -143,7 +143,8 @@ function movesOf(p: PlanPuzzle, plan: string): string[] {
   const text = plan.toUpperCase().trim();
   if (p.puzzle === 'maze') return [...text.replace(/[\s,]+/g, '')];
   return text
-    .split(/\s*[,;]\s*/)
+    .split(/[,;]/)
+    .map((move) => move.trim())
     .filter(Boolean)
     .map((move) => move.replace(/\s+/g, ' ').replace(/ (?:TO|INTO|ONTO|ON) (?:THE )?/, ' '));
 }

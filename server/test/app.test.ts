@@ -55,6 +55,35 @@ describe('health', () => {
   });
 });
 
+describe('errors', () => {
+  it('says only that something went wrong, never the error with its paths, with the page built', async () => {
+    const app = await appWithClient({ 'index.html': '<!doctype html><title>Model Duel</title>' });
+    // The data folder is gone, so saving a machine fails inside the server.
+    const dataDir = cleanup[0] ?? '';
+    await rm(dataDir, { recursive: true, force: true });
+    const failed = await app.inject({
+      method: 'POST',
+      url: '/api/machines',
+      payload: { name: 'Mac', baseUrl: '127.0.0.1:8888' },
+    });
+    expect(failed.statusCode).toBe(500);
+    expect(failed.json()).toEqual({
+      error: 'internal',
+      message: 'Something went wrong in Model Duel. Check its log.',
+    });
+    expect(failed.body).not.toContain(dataDir);
+    const broken = await app.inject({
+      method: 'POST',
+      url: '/api/machines',
+      headers: { 'content-type': 'application/json' },
+      payload: '{',
+    });
+    expect(broken.statusCode).toBe(400);
+    expect(broken.json()).toMatchObject({ error: 'bad_request' });
+    await app.close();
+  });
+});
+
 describe('unknown routes', () => {
   it('names an API route the server does not have, and serves the page for other paths', async () => {
     const app = await appWithClient({ 'index.html': '<!doctype html><title>Model Duel</title>' });

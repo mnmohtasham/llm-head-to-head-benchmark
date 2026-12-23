@@ -258,7 +258,7 @@ describe('blind votes', () => {
       votes: [{ round: 0, left: 'slow', right: 'fast', choice: 'right' as const, at: '' }],
     };
     expect(tallyVotes([...labelVotes(one), ...labelVotes(two)])).toEqual([
-      { a: 'org/Model-A Q4_K_M', b: 'org/Model-B Q8_0', winsA: 2, winsB: 1, ties: 1 },
+      { a: 'org/Model-A Q4_K_M', b: 'org/Model-B Q8_0', winsA: 2, winsB: 1, ties: 1, pages: false },
     ]);
   });
 });

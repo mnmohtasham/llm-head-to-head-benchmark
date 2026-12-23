@@ -4,7 +4,7 @@ import { formatMsValue, formatRate } from '../format';
 export type Row = [label: string, measured: string, reported: string];
 
 /** Energy and peaks from telemetry, all approximate; nothing when telemetry was off. */
-export function energyRows(run: RunView): Row[] {
+function energyRows(run: RunView): Row[] {
   const e = run.telemetry?.energy;
   if (!e) return [];
   const value = (v: number | null, unit: string, digits = 1) =>

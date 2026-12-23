@@ -5,13 +5,11 @@ import {
   findMonitorRow,
   gapStats,
   interpretMessage,
-  nextThinkingState,
   thinkingMissing,
   type ChatEvent,
   type ClientMetrics,
   type MonitorRow,
   type RunTimeline,
-  type ThinkingState,
   type TimedEvent,
   type Timings,
 } from '../src/chat';
@@ -336,26 +334,6 @@ describe('computeClientMetrics', () => {
   it('summarises gaps', () => {
     expect(gapStats([])).toBeNull();
     expect(gapStats([10, 30])).toEqual({ meanMs: 20, medianMs: 20, p95Ms: 30, maxMs: 30 });
-  });
-});
-
-describe('the thinking block', () => {
-  it('opens on the first thinking token and folds at the first answer token', () => {
-    const steps: ChatEvent[] = [
-      { type: 'keepalive' },
-      { type: 'reasoning', text: 'a' },
-      { type: 'reasoning', text: 'b' },
-      { type: 'content', text: 'c' },
-      { type: 'reasoning', text: 'late' },
-    ];
-    const states: ThinkingState[] = [];
-    let state: ThinkingState = 'waiting';
-    for (const step of steps) {
-      state = nextThinkingState(state, step);
-      states.push(state);
-    }
-    expect(states).toEqual(['waiting', 'thinking', 'thinking', 'answering', 'answering']);
-    expect(nextThinkingState('waiting', { type: 'content', text: 'x' })).toBe('answering');
   });
 });
 

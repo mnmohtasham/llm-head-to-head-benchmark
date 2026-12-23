@@ -77,7 +77,7 @@ export function parseTelemetry(hardware: unknown, system: unknown, at: number): 
 }
 
 /** Power samples further apart than this are not joined: the gap is left out, not guessed. */
-export const MAX_GAP_MS = 2000;
+const MAX_GAP_MS = 2000;
 
 /**
  * Energy between two moments, by the trapezoid rule over the power samples, with the edges
@@ -140,7 +140,7 @@ export interface RunEnergy {
 }
 
 /** Below this share of a run covered by power readings, its energy is not reported. */
-export const MIN_COVERAGE = 0.5;
+const MIN_COVERAGE = 0.5;
 
 /** Energy, power and peaks for one run, from the samples around it. */
 export function runEnergy(

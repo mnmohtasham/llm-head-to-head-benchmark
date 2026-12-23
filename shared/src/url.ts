@@ -1,5 +1,5 @@
 /** The port Unsloth Studio listens on unless it was started with another one. */
-export const DEFAULT_UNSLOTH_PORT = 8888;
+const DEFAULT_UNSLOTH_PORT = 8888;
 
 export type NormalizedUrl = { ok: true; url: string } | { ok: false; error: string };
 

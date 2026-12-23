@@ -29,10 +29,7 @@ import {
 import type { MachineStore, StoredMachine, StoredProbe } from '../store';
 import { listCloudModels } from '../cloud';
 import { hostKeys } from '../hosts';
-
-interface IdParams {
-  Params: { id: string };
-}
+import type { IdParams } from './reply';
 
 function send(reply: FastifyReply, status: number, body: ApiErrorBody) {
   return reply.code(status).send(body);
@@ -92,7 +89,7 @@ function fileStamp(iso: string): string {
   return iso.replace(/[-:]/g, '').replace('T', '-').slice(0, 13);
 }
 
-export function toView(machine: StoredMachine, probe: StoredProbe | undefined): MachineView {
+function toView(machine: StoredMachine, probe: StoredProbe | undefined): MachineView {
   return {
     id: machine.id,
     name: machine.name,

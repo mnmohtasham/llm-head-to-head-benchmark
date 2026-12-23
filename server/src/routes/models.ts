@@ -3,7 +3,6 @@ import {
   interpretLoadResponse,
   loadRequestSchema,
   SERVER_LABEL,
-  type ApiErrorBody,
   type LoadStartResult,
   type MachineStatusView,
 } from '@duel/shared';
@@ -14,15 +13,7 @@ import { readModelStatus, type ModelCatalog } from '../models';
 import { startChatReload } from '../restore';
 import type { MachineStore, StoredMachine } from '../store';
 import { UnslothClient } from '../unsloth';
-
-interface IdParams {
-  Params: { id: string };
-}
-
-function fail(reply: FastifyReply, status: number, error: string, message: string) {
-  const body: ApiErrorBody = { error, message };
-  return reply.code(status).send(body);
-}
+import { fail, type IdParams } from './reply';
 
 export function registerModelRoutes(
   app: FastifyInstance,

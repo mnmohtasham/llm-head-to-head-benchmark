@@ -57,6 +57,8 @@ export interface LabeledVote {
   leftModel: string;
   rightModel: string;
   choice: Vote['choice'];
+  /** Cast on running pages. */
+  pages?: boolean;
 }
 
 export function labelVotes(
@@ -74,6 +76,7 @@ export function labelVotes(
       leftModel: same ? `${left} on ${name(vote.left)}` : left,
       rightModel: same ? `${right} on ${name(vote.right)}` : right,
       choice: vote.choice,
+      ...(vote.pages ? { pages: true } : {}),
     };
   });
 }
@@ -85,6 +88,8 @@ export interface PairTally {
   winsA: number;
   winsB: number;
   ties: number;
+  /** Votes on running pages, counted apart from votes on text. */
+  pages: boolean;
 }
 
 /** Votes added up per pair of models, across sessions. */
@@ -93,8 +98,8 @@ export function tallyVotes(votes: readonly LabeledVote[]): PairTally[] {
   for (const vote of votes) {
     const [a, b] = [vote.leftModel, vote.rightModel].sort();
     if (a === undefined || b === undefined) continue;
-    const key = JSON.stringify([a, b]);
-    const tally = pairs.get(key) ?? { a, b, winsA: 0, winsB: 0, ties: 0 };
+    const key = JSON.stringify([a, b, !!vote.pages]);
+    const tally = pairs.get(key) ?? { a, b, winsA: 0, winsB: 0, ties: 0, pages: !!vote.pages };
     if (vote.choice === 'tie') tally.ties += 1;
     else {
       const winner = vote.choice === 'left' ? vote.leftModel : vote.rightModel;
@@ -103,5 +108,7 @@ export function tallyVotes(votes: readonly LabeledVote[]): PairTally[] {
     }
     pairs.set(key, tally);
   }
-  return [...pairs.values()].sort((x, y) => x.a.localeCompare(y.a) || x.b.localeCompare(y.b));
+  return [...pairs.values()].sort(
+    (x, y) => x.a.localeCompare(y.a) || x.b.localeCompare(y.b) || Number(y.pages) - Number(x.pages),
+  );
 }

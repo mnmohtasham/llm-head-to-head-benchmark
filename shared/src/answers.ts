@@ -4,7 +4,9 @@
  * \boxed{}, a unit after a number, spaces after commas, capitals) and strict about what it says.
  */
 
-const ANSWER_LINE = /^[\s>*_#`-]*(?:final\s+)?answer[\s*_`]*[:：][\s*_`]*(.*)$/i;
+import { trimEndOf } from './text';
+
+const ANSWER_LINE = /^[\s>*_#`-]*(?:final\s+)?answer[\s*_`]*[:：]([^\n]*)$/i;
 
 /** Takes the dressing off an answer: Markdown marks, quotes, \boxed{}, a full stop at the end. */
 function undress(text: string): string {
@@ -19,7 +21,7 @@ function undress(text: string): string {
   if (boxed) out = boxed[1] ?? '';
   out = out.replace(/\\(?:text|mathrm)\{([^{}]*)\}/g, '$1');
   out = out.replace(/[*_`$"“”„«»]/g, '').trim();
-  return out.replace(/[.;。]+$/, '').trim();
+  return trimEndOf(out, '.;。').trim();
 }
 
 /** What the last "ANSWER:" line of a reply says, or null when it has none. */
@@ -41,12 +43,10 @@ const NUMBER = /^[-+]?\d+(?:\.\d+)?$/;
 
 /** Lower case, one space between words, none around commas, no brackets around a list. */
 function canonical(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/^[([{]+|[)\]}]+$/g, '')
+  return trimEndOf(text.toLowerCase().replace(/^[([{]+/, ''), ')]}')
     .replace(/[()]/g, '')
-    .replace(/\s*(?:,|\s->\s|→)\s*(?:and\s+)?/g, ',')
     .replace(/\s+/g, ' ')
+    .replace(/ ?(?:,| -> |→) ?(?:and )?/g, ',')
     .trim();
 }
 
@@ -57,7 +57,7 @@ function canonical(text: string): string {
 export function answerMatches(said: string, expected: string): boolean {
   if (NUMBER.test(expected)) {
     const text = undress(said).replace(/(\d),(?=\d{3}(?:\D|$))/g, '$1');
-    const match = /^(?:x\s*=\s*)?([-+]?\d+(?:\.\d+)?)\s*([^\d]*)$/i.exec(text);
+    const match = /^(?:x\s*=\s*)?([-+]?\d+(?:\.\d+)?)[^\d]*$/i.exec(text);
     return !!match && Number(match[1]) === Number(expected);
   }
   // The rows of a grid, however they are spaced.
@@ -71,8 +71,9 @@ export function answerMatches(said: string, expected: string): boolean {
  */
 export function measureMatches(said: string, expected: number, unit: string): boolean {
   const text = undress(said)
+    .replace(/\s+/g, ' ')
     .replace(/(\d),(?=\d{3}(?:\D|$))/g, '$1')
-    .replace(/\s*(?:×|x|\\times|\\cdot|·)\s*10\s*\^?\s*\{?([-+]?\d+)\}?/i, 'e$1');
+    .replace(/ ?(?:×|x|\\times|\\cdot|·) ?10 ?\^? ?\{?([-+]?\d+)\}?/i, 'e$1');
   const match = /^(?:[a-z]\s*)?[=≈~]?\s*([-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?)\s*(.*)$/i.exec(text);
   if (!match) return false;
   const plain = (u: string) =>

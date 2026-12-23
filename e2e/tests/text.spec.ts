@@ -482,6 +482,77 @@ test.describe('presets, prefill and pre-flight', () => {
     await expect(page.getByTestId('code-check')).toHaveCount(0);
   });
 
+  test('the page check scores the pages, and the blind vote shows them running', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    for (const mock of MOCKS) {
+      await stream(request, mock, { startupMs: 50, tokenMs: 1, reasoningTokens: 0 });
+    }
+    await setUp(page, [MAC.name, LINUX.name], {
+      preset: 'Island · day and night',
+      thinking: false,
+      maxTokens: 8192,
+    });
+    await startAndFinish(page, [MAC.name, LINUX.name]);
+
+    const panel = page.getByTestId('page-check');
+    await panel.getByRole('button', { name: 'Check the pages' }).click();
+    const runner = page.getByTestId('page-runner');
+    await expect(runner).toContainText('Checking page 1 of 2');
+    // One page at a time, in the same sandbox as the preview.
+    await expect(page.locator('iframe')).toHaveCount(1);
+    await expect(runner.locator('iframe')).toHaveAttribute(
+      'sandbox',
+      'allow-scripts allow-pointer-lock',
+    );
+    await expect(runner).toHaveCount(0, { timeout: 80_000 });
+    await expect(panel.getByTestId('page-check-note')).toHaveCount(0);
+    const cell = (name: string, id: string) =>
+      panel.locator(`[data-page-check="${id}"][data-machine="${name}"]`);
+    const score = (name: string) =>
+      panel.locator(`[data-testid="page-score"][data-machine="${name}"]`);
+    await expect(score(MAC.name)).toHaveText('100');
+    // The rough page draws, but it throws, stands still and has no Day and Night buttons.
+    await expect(score(LINUX.name)).toHaveText('25');
+    await expect(cell(LINUX.name, 'runs')).toContainText('drawBirds is not defined');
+    await expect(cell(LINUX.name, 'draws')).toHaveAttribute('data-level', 'pass');
+    await expect(cell(LINUX.name, 'moves')).toHaveAttribute('data-level', 'fail');
+    await expect(cell(LINUX.name, 'modes')).toHaveAttribute('data-level', 'fail');
+    // Kept with the race.
+    await page.reload();
+    await expect(score(MAC.name)).toHaveText('100');
+
+    // The vote shows the pages, not their code, and needs both to have been seen.
+    await page.getByRole('button', { name: 'Blind vote' }).click();
+    const round = page.getByTestId('blind-round');
+    const left = round.getByRole('radio', { name: 'Left is better' });
+    await expect(left).toBeDisabled();
+    await expect(page.locator('body')).not.toContainText('<!DOCTYPE');
+    await round.getByRole('button', { name: 'Run the two pages' }).click();
+    await expect(round.locator('iframe')).toHaveCount(2);
+    const text = (await page.locator('body').textContent()) ?? '';
+    for (const secret of [MAC.name, LINUX.name, 'Qwen']) expect(text).not.toContain(secret);
+    const night = page.locator('iframe').first().contentFrame().locator('body');
+    await expect(night).toBeAttached();
+    await round.getByRole('button', { name: 'Night', exact: true }).click();
+    const modes = await Promise.all(
+      [0, 1].map((i) =>
+        page.locator('iframe').nth(i).contentFrame().locator('body').getAttribute('data-mode'),
+      ),
+    );
+    expect(modes).toContain('night');
+    await left.click();
+    await expect(left).toHaveAttribute('aria-checked', 'true');
+    const reveal = page.getByRole('button', { name: 'Reveal', exact: true });
+    // Scrolling moves the frames a moment after the page, and a click in between lands in a frame.
+    await reveal.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(500);
+    await reveal.click();
+    await expect(page.getByTestId('tally')).toContainText('running pages');
+  });
+
   test('the 32K preset is stopped by pre-flight on a 16K context', async ({ page, request }) => {
     await request.post(`${LINUX_MOCK}/api/inference/load`, {
       headers: { authorization: `Bearer ${LINUX.apiKey}` },

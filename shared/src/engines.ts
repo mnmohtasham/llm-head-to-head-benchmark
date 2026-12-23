@@ -263,7 +263,7 @@ function baseStatus(server: 'ollama' | 'openai-compatible'): ModelStatus {
 /** How long a raced model stays loaded after each request; Ollama's own default is 5 minutes. */
 export const OLLAMA_KEEP_ALIVE = '30m';
 /** A run whose load took longer than this loaded the model itself, so its times include the load. */
-export const OLLAMA_LOAD_LIMIT_MS = 1000;
+const OLLAMA_LOAD_LIMIT_MS = 1000;
 
 /** A downloaded model, as `GET /api/tags` lists it. */
 export interface OllamaModel {
@@ -396,7 +396,7 @@ function engineDetails(
 }
 
 /** Ollama's `think`: true or false, a level for gpt-oss, or left out for a model that cannot think. */
-export function ollamaThink(
+function ollamaThink(
   status: Pick<ModelStatus, 'supportsReasoning' | 'reasoningEffortLevels'>,
   thinking: boolean,
   effort: string | null,
@@ -461,7 +461,7 @@ const rate = (count: number | null, millis: number | null): number | null =>
   count !== null && millis !== null && millis > 0 ? count / (millis / 1000) : null;
 
 /** Ollama's numbers in llama.cpp's timings shape, which they mean the same as. */
-export function ollamaTimings(stats: OllamaStats): Timings {
+function ollamaTimings(stats: OllamaStats): Timings {
   return {
     promptN: stats.promptEvalCount,
     promptMs: stats.promptEvalMs,
@@ -735,7 +735,7 @@ export function parseCompatProps(body: unknown): CompatProps | null {
 const OWNERS: Record<string, string> = { llamacpp: 'llama.cpp', vllm: 'vLLM', sglang: 'SGLang' };
 
 /** Which software serves the models, from what it answered. */
-export function compatEngine(
+function compatEngine(
   models: readonly CompatModel[],
   props: CompatProps | null,
   version: string | null,

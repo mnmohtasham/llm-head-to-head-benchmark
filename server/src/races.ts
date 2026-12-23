@@ -35,7 +35,7 @@ const refuse = (
   ...(issues ? { issues } : {}),
 });
 
-export const RACE_RUNNING = 'A race is already running. Wait for it to finish or cancel it first.';
+const RACE_RUNNING = 'A race is already running. Wait for it to finish or cancel it first.';
 export const SUITE_RUNNING =
   'A suite is running its races one after another. Wait for it to finish, or cancel it on the Suites tab.';
 

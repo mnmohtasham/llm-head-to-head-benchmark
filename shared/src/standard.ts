@@ -1,7 +1,7 @@
 import { DEFAULT_SAMPLING, type RunView, type Sampling, type TextConfig } from './chat';
 import type { ModelStatus } from './models';
 import { CORE_PACKS, isPack, SKILLS } from './packs';
-import { PRESETS, suggestedMaxTokens, type PresetId } from './presets';
+import { suggestedMaxTokens, type PresetId } from './presets';
 import { speculativeOn, type RunPlan } from './session';
 import type { SuitePresetId, SuiteThinking } from './suite';
 
@@ -102,11 +102,6 @@ export function kvCacheKey(label: string | null | undefined): string | null {
   return kv && !DEFAULT_KV.has(kv) ? kv : null;
 }
 
-/** "KV cache q4_0", or "the default KV cache". */
-export function kvCacheWords(setting: string | null): string {
-  return setting === null ? 'the default KV cache' : `KV cache ${setting}`;
-}
-
 /**
  * How a machine's loaded model differs from the standard load, each as a short phrase; empty when
  * it loaded as the standard asks, or when nothing is known of the load (a cloud model, or a race
@@ -199,14 +194,6 @@ export function raceStandardNote(
   const parts = [...request];
   for (const m of loads) parts.push(`${m.name} loaded with ${m.deviations.join(', ')}`);
   return { standard: false, text: standardNote(parts) };
-}
-
-/** The standard conditions of one prompt in words, for the form and the documents. */
-export function standardSummary(preset: PresetId, thinking: boolean): string {
-  const label = PRESETS.find((p) => p.id === preset)?.label ?? preset;
-  const sampling =
-    standardSampling(preset, thinking).temperature === 0 ? 'temperature 0' : 'default sampling';
-  return `${label}: Max tokens ${count(suggestedMaxTokens(preset, thinking))}, ${sampling}, cold prefill, a warm-up and at least ${STANDARD_MIN_ROUNDS} rounds, on a model loaded without speculative decoding and wholly in GPU memory.`;
 }
 
 /** A named set of standard tests, which fills the Suites form. */

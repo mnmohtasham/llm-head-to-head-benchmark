@@ -8,8 +8,8 @@ import type { Statistic } from './stats';
 // the first.
 
 /** How many runs a comparison takes. */
-export const COMPARE_MIN = 2;
-export const COMPARE_MAX = 6;
+const COMPARE_MIN = 2;
+const COMPARE_MAX = 6;
 
 /** The setup rows of a comparison, in order, by Results column; a kind without the column skips it. */
 const SETUP_ROWS = [
@@ -63,7 +63,7 @@ export function columnsOf(kind: MetricKind): Map<string, RunColumn> {
 }
 
 /** "a", "a and b", "a, b and c". */
-export function listWords(words: readonly string[]): string {
+function listWords(words: readonly string[]): string {
   if (words.length <= 1) return words[0] ?? '';
   return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
 }

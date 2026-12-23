@@ -27,6 +27,7 @@ import type {
   Suite,
   SuiteRequest,
   SuiteSummary,
+  PageMeasure,
   Vote,
 } from '@duel/shared';
 
@@ -94,7 +95,7 @@ export class ApiError extends Error {
 /** Sent on window when a request needs a password the page has not signed in with. */
 export const SIGNED_OUT_EVENT = 'model-duel:signed-out';
 
-export const STALE_SERVER_MESSAGE =
+const STALE_SERVER_MESSAGE =
   'The running Model Duel server does not know this request, so it is probably older than this page. Stop the server and start it again with npm start.';
 
 /** A 404 for a route the server lacks, as opposed to a machine or run it does not have. */
@@ -230,8 +231,10 @@ export const api = {
   deleteSession: (id: string) => call<void>('DELETE', sessionUrl(id)),
   vote: (
     id: string,
-    vote: { round: number; left: string; right: string; choice: Vote['choice'] },
+    vote: { round: number; left: string; right: string; choice: Vote['choice']; pages?: boolean },
   ) => call<SessionView>('POST', `${sessionUrl(id)}/vote`, vote),
+  savePageCheck: (id: string, runId: string, measure: PageMeasure) =>
+    call<SessionView>('POST', `${sessionUrl(id)}/page-check/${encodeURIComponent(runId)}`, measure),
   voteTally: () => call<{ tally: PairTally[] }>('GET', '/api/votes/tally'),
   sessionStreamUrl: (id: string) => `${sessionUrl(id)}/stream`,
   listSuites: () => call<{ suites: SuiteSummary[] }>('GET', '/api/suites'),

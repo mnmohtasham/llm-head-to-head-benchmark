@@ -114,14 +114,13 @@ export const LOAD_MODE_LABELS: Record<LoadMode, string> = {
   none: 'No special mode',
 };
 
-export const GPU_MEMORY_MODES = ['auto', 'manual'] as const;
-export type GpuMemoryMode = (typeof GPU_MEMORY_MODES)[number];
+const GPU_MEMORY_MODES = ['auto', 'manual'] as const;
 
-export const MAX_CONTEXT_LENGTH = 1_048_576;
+const MAX_CONTEXT_LENGTH = 1_048_576;
 /** Unsloth's limits for the llama-server flags it forwards. */
-export const MAX_BATCH_SIZE = 65_536;
-export const MAX_CONTEXT_CHECKPOINTS = 256;
-export const MAX_CACHE_RAM_MIB = 1_048_576;
+const MAX_BATCH_SIZE = 65_536;
+const MAX_CONTEXT_CHECKPOINTS = 256;
+const MAX_CACHE_RAM_MIB = 1_048_576;
 export const MAX_DRAFT_TOKENS = 16;
 
 const wholeOrNull = (min: number, max: number, below: string, above: string) =>

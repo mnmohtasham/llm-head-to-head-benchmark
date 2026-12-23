@@ -202,7 +202,7 @@ export const ISLAND_LARGE_PROMPT = `Create a single self-contained HTML file tha
 Output only the complete HTML in one code block, with no explanation before or after it.`;
 
 /** What the coding test adds to the medium brief: day mode and night mode, and how each must look. */
-export const ISLAND_DAY_NIGHT_SECTION = `Day mode and night mode
+const ISLAND_DAY_NIGHT_SECTION = `Day mode and night mode
 - Two buttons in the HUD: "Day" with the id "mode-day" and "Night" with the id "mode-night". Each pauses the cycle and moves the time of day smoothly, over about two seconds, to 12:00 or to 00:00, so the sky, the lights and the shadows travel there instead of jumping. The page opens in day mode at 12:00 with the cycle paused. The button of the mode in view is marked with aria-pressed and a highlight, and neither is marked at dawn or dusk.
 - Day mode is bright and clear: a saturated blue sky paling to the horizon, white clouds with soft grey undersides, a warm sun with crisp soft shadows, a turquoise lake with a moving sun glint, thin smoke rising from the chimneys, butterflies over the flower meadows, and no lamp lit anywhere.
 - Night mode is dark but readable, never black: a deep navy sky, twinkling stars, a moon disc with a soft halo, cool blue moonlight that casts faint shadows and rims the mountain, the moon's reflection broken up by the lake's ripples, warm windows, lit lanterns that put pools of light on the path, the lighthouse beam sweeping through thin haze, fireflies drifting over the meadows as small additive points, and clouds that are dark with a faint silver edge.

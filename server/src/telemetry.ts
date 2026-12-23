@@ -27,7 +27,7 @@ export const DEFAULT_TELEMETRY: TelemetryOptions = {
 };
 
 /** Epoch milliseconds on the same clock as the run timings. */
-export const epochNow = () => performance.timeOrigin + performance.now();
+const epochNow = () => performance.timeOrigin + performance.now();
 
 type Listener = (message: TelemetryStreamMessage) => void;
 

@@ -1,20 +1,49 @@
 import { GRADE_LABELS, roundTable, type SessionView } from '@duel/shared';
-import type { CSSProperties } from 'react';
+import { memo, type CSSProperties } from 'react';
+
+interface Props {
+  session: SessionView;
+  /** Index of the round shown in the panes; -1 is the warm-up. */
+  shown: number;
+  onShow: (index: number) => void;
+}
+
+/**
+ * Whether two views of a race give the same table. A live race sends text many times a second, and
+ * its round has nothing to show here until a run in it ends.
+ */
+function sameTable(a: Props, b: Props): boolean {
+  if (a.shown !== b.shown || a.onShow !== b.onShow) return false;
+  if (a.session === b.session) return true;
+  const [x, y] = [a.session, b.session];
+  if ((x.finishedAt === null) !== (y.finishedAt === null)) return false;
+  if (x.id !== y.id || x.machines !== y.machines || x.plan !== y.plan) return false;
+  const rounds = (s: SessionView) => (s.warmup ? [s.warmup, ...s.rounds] : s.rounds);
+  const [before, after] = [rounds(x), rounds(y)];
+  return (
+    before.length === after.length &&
+    before.every((round, i) => {
+      const next = after[i];
+      if (round === next) return true;
+      return (
+        next !== undefined &&
+        round.index === next.index &&
+        round.flags === next.flags &&
+        round.finishedAt === next.finishedAt &&
+        round.runs.every((run, r) => {
+          const other = next.runs[r];
+          return run === other || (run.finishedAt === null && other?.finishedAt === null);
+        })
+      );
+    })
+  );
+}
 
 /**
  * One row per round from the shared table model: each machine's first answer word, speed and
  * round trip. Picking a row shows that round in the panes and charts.
  */
-export function RoundTable({
-  session,
-  shown,
-  onShow,
-}: {
-  session: SessionView;
-  /** Index of the round shown in the panes; -1 is the warm-up. */
-  shown: number;
-  onShow: (index: number) => void;
-}) {
+export const RoundTable = memo(function RoundTable({ session, shown, onShow }: Props) {
   const table = roundTable(session);
   const machines = session.machines;
   return (
@@ -92,4 +121,4 @@ export function RoundTable({
       </div>
     </section>
   );
-}
+}, sameTable);

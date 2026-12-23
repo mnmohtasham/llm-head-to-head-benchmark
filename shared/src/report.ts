@@ -84,7 +84,7 @@ function textValues(session: SessionView, machineId: string, key: string): strin
     .join(', ');
 }
 
-export function verdictText(row: StatRow, session: SessionView): string {
+function verdictText(row: StatRow, session: SessionView): string {
   const { verdict } = row;
   if (verdict.kind === 'none') return '';
   if (verdict.kind === 'tie') return 'Tie';
